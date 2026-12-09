@@ -31,10 +31,10 @@
   "dependencies": {
     "@actions/core": "~3.0.1",
     "@actions/github": "~9.1.1",
-    "twilio": "~6.3.1"
+    "twilio": "~6.4.0"
   },
   "devDependencies": {
-    "@biomejs/biome": "~2.6.9",
+    "@biomejs/biome": "~2.6.10",
     "@types/node": "~26.6.11",
     "@vitest/coverage-v8": "~5.1.2",
     "esbuild": "~0.28.2",
