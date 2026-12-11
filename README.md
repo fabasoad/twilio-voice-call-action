@@ -51,7 +51,20 @@ page](https://www.twilio.com/console).
 
 ## Outputs
 
-None.
+| Output        | Description                                                              |
+|---------------|--------------------------------------------------------------------------|
+| `call-sid`    | SID of the created Twilio call.                                          |
+| `call-status` | Status of the created call at creation time (for example, `"queued"`).   |
+
+```yaml
+- uses: fabasoad/twilio-voice-call-action@v3
+  id: twilio-call
+  with:
+    # ... inputs as above
+- run: |
+    echo "Call SID: ${{ steps.twilio-call.outputs.call-sid }}"
+    echo "Call status: ${{ steps.twilio-call.outputs.call-status }}"
+```
 
 ## Example phone call
 

@@ -29,6 +29,13 @@ inputs:
     description: Twilio log level.
     required: false
     default: debug
+outputs:
+  call-sid:
+    description: SID of the created Twilio call.
+  call-status:
+    description: >-
+      Status of the created Twilio call at creation time (for example,
+      "queued").
 runs:
   using: node24
   main: dist/index.js

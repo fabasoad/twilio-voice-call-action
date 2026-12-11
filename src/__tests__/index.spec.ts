@@ -1,8 +1,9 @@
 import { vi, describe, test, expect, afterEach } from 'vitest';
 
-const { setFailedFn, twilioClientCallFn } = vi.hoisted(() => ({
+const { setFailedFn, setOutputFn, twilioClientCallFn } = vi.hoisted(() => ({
   setFailedFn: vi.fn(),
-  twilioClientCallFn: vi.fn(),
+  setOutputFn: vi.fn(),
+  twilioClientCallFn: vi.fn(() => Promise.resolve({ sid: 'call-sid-test', status: 'queued' })),
 }));
 
 import run from '../index';
@@ -22,6 +23,7 @@ vi.mock('@actions/core', () => ({
     }
   }),
   setFailed: vi.fn((message: string) => setFailedFn(message)),
+  setOutput: vi.fn((name: string, value: string) => setOutputFn(name, value)),
 }))
 
 vi.mock('../TwilioClient', () => {
@@ -35,7 +37,7 @@ vi.mock('../TwilioClient', () => {
 
 describe('Main entrypoint', () => {
   describe('Positive scenarios', () => {
-    test('when all set then should not fail', () => {
+    test('when all set then should not fail', async () => {
       // Arrange
       twilioClientCallFn.mockImplementation(
         (voice: string, text: string, from: string, to: string) => {
@@ -43,42 +45,46 @@ describe('Main entrypoint', () => {
           expect(text).toEqual('text-test');
           expect(from).toEqual('from-test');
           expect(to).toEqual('to-test');
-          return Promise.resolve();
+          return Promise.resolve({ sid: 'call-sid-test', status: 'queued' });
         }
       )
       // Act
-      run();
+      await run();
       // Assert
       expect(TwilioClient).toHaveBeenCalledWith({
         accountSid: 'account-sid-test',
         authToken: 'auth-token-test',
         logLevel: 'log-level-test',
       });
+      expect(setOutputFn).toHaveBeenCalledWith('call-sid', 'call-sid-test');
+      expect(setOutputFn).toHaveBeenCalledWith('call-status', 'queued');
       expect(setFailedFn).not.toHaveBeenCalled();
     })
   })
 
   describe('Negative scenarios', () => {
-    test('when Twilio client throws error then should fail the CI', () => {
+    test('when Twilio client throws error then should fail the CI', async () => {
       // Arrange
       const expectedErrorMessage = 'error-test';
       twilioClientCallFn.mockImplementation(() => {
         throw new Error(expectedErrorMessage)
       });
       // Act
-      run();
+      await run();
       // Assert
       expect(TwilioClient).toHaveBeenCalledWith({
         accountSid: 'account-sid-test',
         authToken: 'auth-token-test',
         logLevel: 'log-level-test',
       });
+      expect(setOutputFn).not.toHaveBeenCalled();
       expect(setFailedFn).toHaveBeenCalledWith(expectedErrorMessage);
     })
   })
 
   afterEach(() => {
     setFailedFn.mockClear();
+    setOutputFn.mockClear();
     twilioClientCallFn.mockClear();
   })
 })

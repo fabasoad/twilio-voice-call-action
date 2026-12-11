@@ -1,4 +1,4 @@
-import { getInput, setFailed } from '@actions/core';
+import { getInput, setFailed, setOutput } from '@actions/core';
 import { TwilioClient } from './TwilioClient';
 
 export default async function run() {
@@ -8,12 +8,14 @@ export default async function run() {
     logLevel: getInput('twilio-log-level', { required: false, trimWhitespace: true }),
   });
   try {
-    await twilioClient.call(
+    const call = await twilioClient.call(
       getInput('voice', { required: false, trimWhitespace: true }),
       getInput('text', { required: true, trimWhitespace: true }),
       getInput('from', { required: true, trimWhitespace: true }),
       getInput('to', { required: true, trimWhitespace: true }),
     );
+    setOutput('call-sid', call.sid);
+    setOutput('call-status', call.status);
   } catch (e) {
     setFailed((<Error>e).message);
   }
