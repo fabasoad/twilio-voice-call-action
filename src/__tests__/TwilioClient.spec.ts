@@ -28,9 +28,11 @@ describe('Twilio Client', () => {
 
   describe('Positive scenarios', () => {
     test.each(['man', 'woman', 'alice'])('when %s voice is set then should pass', async (expectedVoice: string) => {
+      // Arrange
+      twilioCallsCreateFn.mockResolvedValue({ sid: 'call-sid-test', status: 'queued' });
       // Act
       const twilioClient = new TwilioClient({ accountSid: expectedAccountSid, authToken: expectedAuthToken, logLevel: expectedLogLevel });
-      await twilioClient.call(expectedVoice, expectedText, expectedFrom, expectedTo);
+      const result = await twilioClient.call(expectedVoice, expectedText, expectedFrom, expectedTo);
       // Assert
       expect(twilioFn).toHaveBeenCalledWith(
         expectedAccountSid, expectedAuthToken, { lazyLoading: true, logLevel: expectedLogLevel }
@@ -40,6 +42,7 @@ describe('Twilio Client', () => {
         to: expectedTo,
         twiml: `<Response><Say voice="${expectedVoice}">${expectedText}</Say></Response>`,
       });
+      expect(result).toEqual({ sid: 'call-sid-test', status: 'queued' });
     })
   })
 

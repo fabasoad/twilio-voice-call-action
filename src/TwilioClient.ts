@@ -12,6 +12,11 @@ export type TwilioClientProps = {
   logLevel: string,
 }
 
+export type TwilioCallResult = {
+  sid: string,
+  status: string,
+}
+
 export class TwilioClient {
   private readonly client: Twilio;
   private readonly supportedVoices: string[];
@@ -24,13 +29,14 @@ export class TwilioClient {
     this.supportedVoices = ['man', 'woman', 'alice'];
   }
 
-  async call(voice: string, text: string, from: string, to: string): Promise<void> {
+  async call(voice: string, text: string, from: string, to: string): Promise<TwilioCallResult> {
     if (this.supportedVoices.includes(voice)) {
-      await this.client.calls.create({
+      const call = await this.client.calls.create({
         from: from,
         to: to,
         twiml: `<Response><Say voice="${voice}">${text}</Say></Response>`,
       });
+      return { sid: call.sid, status: call.status };
     } else {
       throw new TwilioVoiceNotSupportedException(voice, this.supportedVoices);
     }

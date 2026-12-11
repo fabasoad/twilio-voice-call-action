@@ -3,7 +3,6 @@
   "version": "3.0.8",
   "description": "This GitHub action sends voice call with the defined text.",
   "main": "dist/index.js",
-  "packageManager": "pnpm@12.23.0",
   "scripts": {
     "build": "esbuild src/index.ts --bundle --platform=node --target=node24 --outfile=dist/index.js",
     "lint": "biome lint --write src",
@@ -40,5 +39,6 @@
     "esbuild": "~0.28.2",
     "typescript": "~7.0.2",
     "vitest": "~5.1.2"
-  }
+  },
+  "packageManager": "pnpm@12.29.0"
 }
