@@ -26,9 +26,11 @@ inputs:
     required: false
     default: alice
   twilio-log-level:
-    description: Twilio log level.
+    description: >-
+      Twilio log level. Use "debug" only for troubleshooting, as it may
+      expose call metadata in logs.
     required: false
-    default: debug
+    default: info
 outputs:
   call-sid:
     description: SID of the created Twilio call.

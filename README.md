@@ -45,8 +45,9 @@ page](https://www.twilio.com/console).
     to: '+1(123)4567809'
     # (Optional) Call voice. Possible values: man, woman, alice. Defaults to "alice".
     voice: "alice"
-    # (Optional) Twilio log level. Defaults to "debug".
-    twilio-log-level: "debug"
+    # (Optional) Twilio log level. Defaults to "info". Use "debug" only for
+    # troubleshooting, as it may expose call metadata in logs.
+    twilio-log-level: "info"
 ```
 
 ## Outputs
