@@ -31102,9 +31102,9 @@ var require_follow_redirects = __commonJS({
   }
 });
 
-// node_modules/.pnpm/axios@1.22.0_debug@4.4.3/node_modules/axios/dist/node/axios.cjs
+// node_modules/.pnpm/axios@1.23.0_debug@4.4.3/node_modules/axios/dist/node/axios.cjs
 var require_axios = __commonJS({
-  "node_modules/.pnpm/axios@1.22.0_debug@4.4.3/node_modules/axios/dist/node/axios.cjs"(exports2, module2) {
+  "node_modules/.pnpm/axios@1.23.0_debug@4.4.3/node_modules/axios/dist/node/axios.cjs"(exports2, module2) {
     "use strict";
     var FormData$1 = require_form_data();
     var crypto2 = require("crypto");
@@ -31390,14 +31390,21 @@ var require_axios = __commonJS({
         if (!source || isBuffer(source)) {
           continue;
         }
-        forEach(source, assignValue);
-        if (typeof source !== "object" || isArray(source) || !Object.getOwnPropertySymbols) {
+        if (typeof source !== "object" || isArray(source)) {
+          forEach(source, assignValue);
+          continue;
+        }
+        const keys = Object.keys(source);
+        for (let j = 0, len = keys.length; j < len; j++) {
+          assignValue(source[keys[j]], keys[j]);
+        }
+        if (!Object.getOwnPropertySymbols) {
           continue;
         }
         const symbols = Object.getOwnPropertySymbols(source);
         for (let j = 0; j < symbols.length; j++) {
           const symbol = symbols[j];
-          if (propertyIsEnumerable.call(source, symbol)) {
+          if (propertyIsEnumerable$1.call(source, symbol)) {
             assignValue(source[symbol], symbol);
           }
         }
@@ -31540,7 +31547,7 @@ var require_axios = __commonJS({
       });
     };
     var {
-      propertyIsEnumerable
+      propertyIsEnumerable: propertyIsEnumerable$1
     } = Object.prototype;
     var isRegExp = kindOfTest("RegExp");
     var reduceDescriptors = (obj, reducer) => {
@@ -31591,8 +31598,9 @@ var require_axios = __commonJS({
     function isSpecCompliantForm(thing) {
       return !!(thing && isFunction$1(thing.append) && thing[toStringTag] === "FormData" && thing[iterator]);
     }
-    var toJSONObject = (obj) => {
+    var toJSONObject = (obj, replacer) => {
       const visited = /* @__PURE__ */ new WeakSet();
+      const replace = isFunction$1(replacer) ? replacer : null;
       const visit = (source) => {
         if (isObject(source)) {
           if (visited.has(source)) {
@@ -31607,13 +31615,13 @@ var require_axios = __commonJS({
             if (isSet(source)) {
               target = [];
               for (const value of source) {
-                const reducedValue = visit(value);
+                const reducedValue = visit(replace ? replace(value, void 0) : value);
                 !isUndefined(reducedValue) && target.push(reducedValue);
               }
             } else {
               target = isArray(source) ? [] : {};
               forEach(source, (value, key) => {
-                const reducedValue = visit(value);
+                const reducedValue = visit(replace ? replace(value, key) : value);
                 !isUndefined(reducedValue) && (target[key] = reducedValue);
               });
             }
@@ -32105,20 +32113,89 @@ var require_axios = __commonJS({
     });
     utils$1.freezeMethods(AxiosHeaders);
     var REDACTED = "[REDACTED ****]";
+    var AGENT_KEYS = ["httpAgent", "httpsAgent"];
+    var MAX_AGENT_LABEL_LENGTH = 100;
     function hasOwnOrPrototypeToJSON(source) {
       if (utils$1.hasOwnProp(source, "toJSON")) {
         return true;
       }
+      const seen = /* @__PURE__ */ new Set([source]);
       let prototype2 = Object.getPrototypeOf(source);
-      while (prototype2 && prototype2 !== Object.prototype) {
+      while (prototype2 && prototype2 !== Object.prototype && prototype2 !== Array.prototype && !seen.has(prototype2)) {
         if (utils$1.hasOwnProp(prototype2, "toJSON")) {
           return true;
         }
+        seen.add(prototype2);
         prototype2 = Object.getPrototypeOf(prototype2);
       }
       return false;
     }
-    function redactConfig(config, redactKeys) {
+    function isAgentLike(value) {
+      if (!utils$1.isObject(value)) {
+        return false;
+      }
+      try {
+        return !(utils$1.isPlainObject(value) || utils$1.isArray(value) || hasOwnOrPrototypeToJSON(value) || utils$1.isDate(value) || utils$1.isRegExp(value) || utils$1.isURLSearchParams(value));
+      } catch (e) {
+        return true;
+      }
+    }
+    function readDataProperty(source, key, inherited) {
+      const seen = /* @__PURE__ */ new Set();
+      let target = source;
+      while (target && !seen.has(target)) {
+        seen.add(target);
+        const descriptor = Object.getOwnPropertyDescriptor(target, key);
+        if (descriptor) {
+          return "value" in descriptor ? descriptor.value : void 0;
+        }
+        if (!inherited) {
+          return void 0;
+        }
+        target = Object.getPrototypeOf(target);
+      }
+      return void 0;
+    }
+    function hasAgentShape(value) {
+      try {
+        return utils$1.isObject(readDataProperty(value, "sockets")) && utils$1.isObject(readDataProperty(value, "freeSockets")) && utils$1.isObject(readDataProperty(value, "requests")) && utils$1.isFunction(readDataProperty(value, "addRequest", true)) && !utils$1.isPlainObject(value) && !hasOwnOrPrototypeToJSON(value);
+      } catch (e) {
+        return false;
+      }
+    }
+    function agentLabel(value) {
+      let name;
+      try {
+        const ctor = value.constructor;
+        name = ctor && ctor.name;
+      } catch (e) {
+      }
+      const isUsableName = typeof name === "string" && name.length > 0 && name.length <= MAX_AGENT_LABEL_LENGTH;
+      return `[${isUsableName ? name : "Agent"}]`;
+    }
+    function createAgentReplacer(config) {
+      const knownAgents = /* @__PURE__ */ new Set();
+      if (utils$1.isObject(config)) {
+        for (const key of AGENT_KEYS) {
+          let descriptor;
+          try {
+            descriptor = Object.getOwnPropertyDescriptor(config, key);
+          } catch (e) {
+            continue;
+          }
+          if (descriptor && "value" in descriptor && isAgentLike(descriptor.value)) {
+            knownAgents.add(descriptor.value);
+          }
+        }
+      }
+      return (value, key) => {
+        if (utils$1.isObject(value) && (knownAgents.has(value) || AGENT_KEYS.includes(key) && isAgentLike(value) || hasAgentShape(value))) {
+          return agentLabel(value);
+        }
+        return value;
+      };
+    }
+    function redactConfig(config, redactKeys, replaceAgent) {
       const lowerKeys = new Set(redactKeys.map((k) => String(k).toLowerCase()));
       const seen = [];
       const visit = (source) => {
@@ -32133,7 +32210,7 @@ var require_axios = __commonJS({
         if (utils$1.isArray(source)) {
           result = [];
           source.forEach((v, i) => {
-            const reducedValue = visit(v);
+            const reducedValue = visit(replaceAgent(v, i));
             if (!utils$1.isUndefined(reducedValue)) {
               result[i] = reducedValue;
             }
@@ -32144,8 +32221,8 @@ var require_axios = __commonJS({
             return source;
           }
           result = /* @__PURE__ */ Object.create(null);
-          for (const [key, value] of Object.entries(source)) {
-            const reducedValue = lowerKeys.has(key.toLowerCase()) ? REDACTED : visit(value);
+          for (const key of Object.keys(source)) {
+            const reducedValue = lowerKeys.has(key.toLowerCase()) ? REDACTED : visit(replaceAgent(source[key], key));
             if (!utils$1.isUndefined(reducedValue)) {
               result[key] = reducedValue;
             }
@@ -32155,6 +32232,186 @@ var require_axios = __commonJS({
         return result;
       };
       return visit(config);
+    }
+    function isAxiosErrorLike(value) {
+      if (value instanceof AxiosError) {
+        return true;
+      }
+      if (!(value instanceof Error) && Object.prototype.toString.call(value) !== "[object Error]") {
+        return false;
+      }
+      return utils$1.hasOwnProp(value, "isAxiosError") && value.isAxiosError === true;
+    }
+    function isUnsafeSnapshotKey(key) {
+      return key === "__proto__" || key === "constructor" || key === "prototype";
+    }
+    var MAX_SNAPSHOT_DEPTH = 100;
+    function isBinarySnapshotValue(value) {
+      return utils$1.isArrayBuffer(value) || utils$1.isArrayBufferView(value) || utils$1.isBlob(value) || utils$1.isFile(value);
+    }
+    function createSnapshotArray(length) {
+      const array = new Array(length);
+      Object.defineProperty(array, "toJSON", {
+        __proto__: null,
+        value: void 0
+      });
+      return array;
+    }
+    function setSnapshotElement(array, index, value) {
+      Object.defineProperty(array, index, {
+        __proto__: null,
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
+    }
+    var setValues = typeof Set !== "undefined" ? Set.prototype.values : null;
+    var boxedPrimitiveValueOf = {
+      "[object Number]": Number.prototype.valueOf,
+      "[object String]": String.prototype.valueOf,
+      "[object Boolean]": Boolean.prototype.valueOf
+    };
+    if (utils$1.isFunction(utils$1.global.BigInt)) {
+      boxedPrimitiveValueOf["[object BigInt]"] = utils$1.global.BigInt.prototype.valueOf;
+    }
+    function unboxPrimitive(value) {
+      const valueOf = boxedPrimitiveValueOf[Object.prototype.toString.call(value)];
+      if (!valueOf) {
+        return void 0;
+      }
+      try {
+        return {
+          value: valueOf.call(value)
+        };
+      } catch (err) {
+        return void 0;
+      }
+    }
+    function snapshotErrorResponseValue(source, rootKey, redactKeys) {
+      const lowerKeys = new Set((redactKeys || []).map((k) => String(k).toLowerCase()));
+      const seen = /* @__PURE__ */ new Set();
+      const visit = (value, key, depth, isToJSONResult) => {
+        if (typeof value === "bigint") {
+          return value.toString();
+        }
+        if (typeof value === "function" || typeof value === "symbol") {
+          return void 0;
+        }
+        if (value === null || typeof value !== "object") {
+          return value;
+        }
+        if (depth > MAX_SNAPSHOT_DEPTH || isBinarySnapshotValue(value) || utils$1.isStream(value) || utils$1.isReadableStream(value) || isAxiosErrorLike(value) || seen.has(value)) {
+          return void 0;
+        }
+        let hook;
+        if (!isToJSONResult && hasOwnOrPrototypeToJSON(value)) {
+          try {
+            hook = value.toJSON;
+          } catch (err) {
+            return void 0;
+          }
+        }
+        if (utils$1.isFunction(hook)) {
+          let expanded;
+          try {
+            expanded = hook.call(value, key);
+          } catch (err) {
+            return void 0;
+          }
+          if (expanded !== value) {
+            seen.add(value);
+            const result2 = visit(expanded, key, depth, true);
+            seen.delete(value);
+            return result2;
+          }
+        }
+        const unboxed = unboxPrimitive(value);
+        if (unboxed) {
+          return visit(unboxed.value, key, depth, true);
+        }
+        let setIterator;
+        if (setValues && (value instanceof Set || Object.prototype.toString.call(value) === "[object Set]")) {
+          try {
+            setIterator = setValues.call(value);
+          } catch (err) {
+          }
+        }
+        seen.add(value);
+        const toElement = (element, index) => {
+          const elementKey = String(index);
+          if (lowerKeys.has(elementKey)) {
+            return REDACTED;
+          }
+          const reducedValue = visit(element, elementKey, depth + 1, false);
+          return utils$1.isUndefined(reducedValue) ? null : reducedValue;
+        };
+        let result;
+        if (setIterator) {
+          result = createSnapshotArray(0);
+          for (const element of setIterator) {
+            setSnapshotElement(result, result.length, toElement(element, result.length));
+          }
+        } else if (utils$1.isArray(value)) {
+          result = createSnapshotArray(value.length);
+          for (let i = 0; i < result.length; i++) {
+            setSnapshotElement(result, i, utils$1.hasOwnProp(value, i) ? toElement(value[i], i) : null);
+          }
+        } else {
+          result = /* @__PURE__ */ Object.create(null);
+          for (const [entryKey, nested] of Object.entries(value)) {
+            if (isUnsafeSnapshotKey(entryKey)) {
+              continue;
+            }
+            const reducedValue = lowerKeys.has(entryKey.toLowerCase()) ? REDACTED : visit(nested, entryKey, depth + 1, false);
+            if (!utils$1.isUndefined(reducedValue)) {
+              result[entryKey] = reducedValue;
+            }
+          }
+        }
+        seen.delete(value);
+        return result;
+      };
+      try {
+        return visit(source, rootKey, 0, false);
+      } catch (err) {
+        return void 0;
+      }
+    }
+    function serializeErrorResponse(response, redactKeys) {
+      if (!response || typeof response !== "object") {
+        return void 0;
+      }
+      const keys = utils$1.isArray(redactKeys) ? redactKeys : [];
+      const lowerKeys = new Set(keys.map((k) => String(k).toLowerCase()));
+      const snapshot = /* @__PURE__ */ Object.create(null);
+      if (utils$1.hasOwnProp(response, "status")) {
+        snapshot.status = response.status;
+      }
+      if (utils$1.hasOwnProp(response, "statusText")) {
+        snapshot.statusText = lowerKeys.has("statustext") ? REDACTED : response.statusText;
+      }
+      if (utils$1.hasOwnProp(response, "headers") && response.headers != null) {
+        if (lowerKeys.has("headers")) {
+          snapshot.headers = REDACTED;
+        } else {
+          const serializedHeaders = snapshotErrorResponseValue(response.headers, "headers", keys);
+          if (!utils$1.isUndefined(serializedHeaders)) {
+            snapshot.headers = serializedHeaders;
+          }
+        }
+      }
+      if (utils$1.hasOwnProp(response, "data")) {
+        if (lowerKeys.has("data")) {
+          snapshot.data = REDACTED;
+        } else {
+          const serializedData = snapshotErrorResponseValue(response.data, "data", keys);
+          if (!utils$1.isUndefined(serializedData)) {
+            snapshot.data = serializedData;
+          }
+        }
+      }
+      return snapshot;
     }
     function stringifySafely$1(value) {
       try {
@@ -32255,8 +32512,10 @@ var require_axios = __commonJS({
       toJSON() {
         const config = this.config;
         const redactKeys = config && utils$1.hasOwnProp(config, "redact") ? config.redact : void 0;
-        const serializedConfig = utils$1.isArray(redactKeys) && redactKeys.length > 0 ? redactConfig(config, redactKeys) : utils$1.toJSONObject(config);
-        return {
+        const replaceAgent = createAgentReplacer(config);
+        const serializedConfig = utils$1.isArray(redactKeys) && redactKeys.length > 0 ? redactConfig(config, redactKeys, replaceAgent) : utils$1.toJSONObject(config, replaceAgent);
+        const serializeResponse = config && utils$1.hasOwnProp(config, "serializeErrorResponse") && config.serializeErrorResponse === true;
+        const json = {
           // Standard
           message: this.message,
           name: this.name,
@@ -32273,6 +32532,19 @@ var require_axios = __commonJS({
           code: this.code,
           status: this.status
         };
+        if (serializeResponse) {
+          let serializedResponse;
+          try {
+            const response = this.response;
+            serializedResponse = response ? serializeErrorResponse(response, redactKeys) : void 0;
+          } catch (err) {
+            serializedResponse = void 0;
+          }
+          if (serializedResponse !== void 0) {
+            json.response = serializedResponse;
+          }
+        }
+        return json;
       }
     };
     AxiosError.ERR_BAD_OPTION_VALUE = "ERR_BAD_OPTION_VALUE";
@@ -33073,7 +33345,7 @@ var require_axios = __commonJS({
       }
       return proxy;
     }
-    var VERSION = "1.22.0";
+    var VERSION = "1.23.0";
     function parseProtocol(url2) {
       const match = /^([-+\w]{1,25}):(?:\/\/)?/.exec(url2);
       return match && match[1].toLowerCase() || "";
@@ -34033,6 +34305,10 @@ var require_axios = __commonJS({
     var isHttps = /https:?/;
     var kAxiosSocketListener = /* @__PURE__ */ Symbol("axios.http.socketListener");
     var kAxiosCurrentReq = /* @__PURE__ */ Symbol("axios.http.currentReq");
+    var kAxiosDestroyCleanup = /* @__PURE__ */ Symbol("axios.http.destroyCleanup");
+    function releaseSocketOwner() {
+      this[kAxiosCurrentReq] = null;
+    }
     function handleSocketError(err) {
       const current = this[kAxiosCurrentReq];
       if (current && !current.destroyed) {
@@ -34713,6 +34989,7 @@ var require_axios = __commonJS({
         }
         let transport;
         let isNativeTransport = false;
+        let isFollowRedirectsTransport = false;
         const isHttpsRequest = isHttps.test(options.protocol);
         if (!isHttp2 && configProxy === false) {
           setDirectAgent(options, httpAgent, httpsAgent);
@@ -34779,6 +35056,7 @@ var require_axios = __commonJS({
             }
             setRedirectDefaults(options);
             transport = isHttpsRequest ? httpsFollow : httpFollow;
+            isFollowRedirectsTransport = true;
           }
         }
         if (maxBodyLength > -1) {
@@ -34812,6 +35090,18 @@ var require_axios = __commonJS({
           clearConnectPhaseTimer();
           if (req.destroyed) return;
           const streams = [res];
+          if (isFollowRedirectsTransport && rawTimeout && res.socket) {
+            const responseSocket = res.socket;
+            const onResponseTimeout = function onResponseTimeout2() {
+              if (res.complete) return;
+              abort(createTimeoutError(timeoutString));
+            };
+            responseSocket.once("timeout", onResponseTimeout);
+            const offResponseFinished = stream.finished(res, () => {
+              offResponseFinished();
+              responseSocket.removeListener("timeout", onResponseTimeout);
+            });
+          }
           const responseLength = utils$1.toFiniteNumber(res.headers["content-length"]);
           if (onDownloadProgress || maxDownloadRate) {
             const transformStream = new AxiosTransformStream({
@@ -34940,12 +35230,31 @@ var require_axios = __commonJS({
           reject(AxiosError.from(err, null, config, req));
         });
         const boundSockets = /* @__PURE__ */ new Set();
+        const hasTimeout = Boolean(own2("timeout"));
         req.on("socket", function handleRequestSocket(socket) {
           if (typeof socket.setKeepAlive === "function") {
             socket.setKeepAlive(true, 1e3 * 60);
           }
+          if (!isNativeTransport && !isHttp2) {
+            const destroyListenersBefore = socket.listeners("timeout").filter((fn) => fn === socket.destroy).length;
+            if (socket[kAxiosDestroyCleanup]) {
+              socket.removeListener("free", socket[kAxiosDestroyCleanup]);
+            }
+            socket[kAxiosDestroyCleanup] = function cleanupDestroyListener() {
+              const destroyListenersNow = this.listeners("timeout").filter((fn) => fn === this.destroy).length;
+              if (destroyListenersNow > destroyListenersBefore) {
+                this.removeListener("timeout", this.destroy);
+              }
+              delete this[kAxiosDestroyCleanup];
+            };
+            socket.once("free", socket[kAxiosDestroyCleanup]);
+          }
+          if (isFollowRedirectsTransport && !hasTimeout && typeof socket.setTimeout === "function") {
+            socket.setTimeout(0);
+          }
           if (!socket[kAxiosSocketListener]) {
             socket.on("error", handleSocketError);
+            socket.on("free", releaseSocketOwner);
             socket[kAxiosSocketListener] = true;
           }
           socket[kAxiosCurrentReq] = req;
@@ -34974,7 +35283,7 @@ var require_axios = __commonJS({
             connectPhaseTimer = setTimeout(handleTimeout, timeout);
           }
           req.setTimeout(timeout, handleTimeout);
-        } else {
+        } else if (!isFollowRedirectsTransport) {
           req.setTimeout(0);
         }
         if (utils$1.isStream(data)) {
@@ -35143,6 +35452,9 @@ var require_axios = __commonJS({
         });
       }
     }
+    var {
+      propertyIsEnumerable
+    } = Object.prototype;
     var headersToObject = (thing) => thing instanceof AxiosHeaders ? {
       ...thing
     } : thing;
@@ -35154,6 +35466,15 @@ var require_axios = __commonJS({
         }));
       }
       return Object.keys(thing);
+    };
+    var ownEnumerableKeysOfBoth = (a, b) => {
+      const keys = ownEnumerableKeys(a);
+      const keysOfB = ownEnumerableKeys(b);
+      if (keys.length === 0) return keysOfB;
+      for (let i = 0, len = keysOfB.length; i < len; i++) {
+        if (!propertyIsEnumerable.call(a, keysOfB[i])) keys.push(keysOfB[i]);
+      }
+      return keys;
     };
     function mergeParams(a, b) {
       const pending = [];
@@ -35299,17 +35620,23 @@ var require_axios = __commonJS({
       headers: mergeHeaders
     };
     function mergeConfig(config1, config2) {
+      return mergeConfigs(config1, config2, false);
+    }
+    function mergeConfigWithUrl(config1, config2, url2) {
+      const config = mergeConfigs(config1, config2, true);
+      config.url = url2;
+      return config;
+    }
+    function mergeConfigs(config1, config2, skipUrl) {
       config1 = config1 || {};
       config2 = config2 || {};
       const config = /* @__PURE__ */ Object.create(null);
       Object.defineProperty(config, "hasOwnProperty", hasOwnPropertyDescriptor);
-      const keys = ownEnumerableKeys({
-        ...config1,
-        ...config2
-      });
+      const keys = ownEnumerableKeysOfBoth(config1, config2);
       for (let i = 0, len = keys.length; i < len; i++) {
         const prop = keys[i];
         if (prop === "__proto__" || prop === "constructor" || prop === "prototype") continue;
+        if (skipUrl && prop === "url") continue;
         const merge2 = utils$1.hasOwnProp(mergeMap, prop) ? mergeMap[prop] : mergeDeepProperties;
         const a = utils$1.hasOwnProp(config1, prop) ? config1[prop] : void 0;
         const b = utils$1.hasOwnProp(config2, prop) ? config2[prop] : void 0;
@@ -35872,6 +36199,13 @@ var require_axios = __commonJS({
         return false;
       }
     };
+    var getMultipartBoundary = (contentType) => {
+      if (!utils$1.isString(contentType) || !/^multipart\/form-data(?:\s*;|$)/i.test(contentType.trim())) {
+        return void 0;
+      }
+      const parameters = AxiosHeaders.parseParameters(contentType);
+      return utils$1.hasOwnProp(parameters, "boundary") && parameters.boundary !== "" ? parameters.boundary : void 0;
+    };
     var ignoreRejection = (result) => {
       try {
         if (result !== null && (typeof result === "object" || typeof result === "function")) {
@@ -36067,11 +36401,7 @@ var require_axios = __commonJS({
             }
           }
           const formContentType = utils$1.isSpecCompliantForm(data) && AxiosHeaders.from(own2("headers")).getContentType();
-          let formBoundary;
-          if (utils$1.isString(formContentType) && /^multipart\/form-data(?:\s*;|$)/i.test(formContentType.trim())) {
-            const parameters = AxiosHeaders.parseParameters(formContentType);
-            if (utils$1.hasOwnProp(parameters, "boundary")) formBoundary = parameters.boundary;
-          }
+          const formBoundary = getMultipartBoundary(formContentType);
           if (utils$1.isSpecCompliantForm(data) && method !== "get" && method !== "head" && (hasMaxBodyLength || onUploadProgress && supportsRequestStream || formBoundary !== void 0)) {
             data = createMultipartBody(data, Blob2, hasMaxBodyLength ? maxBodyLength : Infinity, maxBodyLengthError, formBoundary);
             headers.setContentType(formBoundary === void 0 ? data.type : formContentType);
@@ -36119,13 +36449,12 @@ var require_axios = __commonJS({
             withCredentials = withCredentials ? "include" : "omit";
           }
           const isCredentialsSupported = isRequestSupported && "credentials" in Request.prototype;
-          if (utils$1.isFormData(data)) {
-            const contentType = headers.getContentType();
-            if (contentType && /^multipart\/form-data/i.test(contentType) && !/boundary=/i.test(contentType)) {
-              headers.delete("content-type");
-            }
+          if (utils$1.isFormData(data) && getMultipartBoundary(headers.getContentType()) === void 0) {
+            headers.delete("content-type");
           }
-          headers.set("User-Agent", "axios/" + VERSION, false);
+          if (!platform2.hasStandardBrowserEnv && !platform2.hasStandardBrowserWebWorkerEnv) {
+            headers.set("User-Agent", "axios/" + VERSION, false);
+          }
           const safeFetchOptions = fetchOptions == null ? fetchOptions : Object.assign(/* @__PURE__ */ Object.create(null), fetchOptions);
           if (safeFetchOptions) {
             delete safeFetchOptions.body;
@@ -36410,7 +36739,8 @@ var require_axios = __commonJS({
       config.headers = AxiosHeaders.from(utils$1.getSafeProp(config, "headers"));
       config.data = transformData.call(config, config.transformRequest);
       if (["post", "put", "patch"].indexOf(config.method) !== -1) {
-        config.headers.setContentType("application/x-www-form-urlencoded", false);
+        const data = config.data;
+        config.headers.setContentType(utils$1.isBlob(data) || utils$1.isFile(data) ? data.type || "application/octet-stream" : "application/x-www-form-urlencoded", false);
       }
       const adapter = adapters.getAdapter(config.adapter || defaults.adapter, config);
       assertValidRequestUrl(config, () => adapter);
@@ -36561,12 +36891,10 @@ var require_axios = __commonJS({
       }
       _request(configOrUrl, config) {
         if (typeof configOrUrl === "string") {
-          config = config || {};
-          config.url = configOrUrl;
+          config = mergeConfigWithUrl(this.defaults, utils$1.isObject(config) || utils$1.isFunction(config) ? config : {}, configOrUrl);
         } else {
-          config = configOrUrl || {};
+          config = mergeConfig(this.defaults, configOrUrl || {});
         }
-        config = mergeConfig(this.defaults, config);
         const {
           transitional,
           paramsSerializer,
@@ -36603,7 +36931,8 @@ var require_axios = __commonJS({
         }
         validator.assertOptions(config, {
           baseUrl: validators.spelling("baseURL"),
-          withXsrfToken: validators.spelling("withXSRFToken")
+          withXsrfToken: validators.spelling("withXSRFToken"),
+          serializeErrorResponse: validators.boolean
         }, true);
         config.method = (utils$1.getSafeProp(config, "method") || utils$1.getSafeProp(this.defaults, "method") || "get").toLowerCase();
         const commonHeaders = utils$1.getSafeProp(headers, "common");
@@ -39532,9 +39861,9 @@ var require_lib = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/http/response.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/http/response.js
 var require_response2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/http/response.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/http/response.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     var Response = class {
@@ -39551,9 +39880,9 @@ var require_response2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/http/request.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/http/request.js
 var require_request3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/http/request.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/http/request.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     var Request = class {
@@ -39619,9 +39948,9 @@ var require_request3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/jwt/validation/RequestCanonicalizer.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/jwt/validation/RequestCanonicalizer.js
 var require_RequestCanonicalizer = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/jwt/validation/RequestCanonicalizer.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/jwt/validation/RequestCanonicalizer.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -40010,9 +40339,9 @@ var require_buffer_equal_constant_time = __commonJS({
   }
 });
 
-// node_modules/.pnpm/jwa@2.0.1/node_modules/jwa/index.js
+// node_modules/.pnpm/jwa@2.0.2/node_modules/jwa/index.js
 var require_jwa = __commonJS({
-  "node_modules/.pnpm/jwa@2.0.1/node_modules/jwa/index.js"(exports2, module2) {
+  "node_modules/.pnpm/jwa@2.0.2/node_modules/jwa/index.js"(exports2, module2) {
     var Buffer2 = require_safe_buffer().Buffer;
     var crypto2 = require("crypto");
     var formatEcdsa = require_ecdsa_sig_formatter();
@@ -40022,6 +40351,7 @@ var require_jwa = __commonJS({
     var MSG_INVALID_VERIFIER_KEY = "key must be a string or a buffer";
     var MSG_INVALID_SIGNER_KEY = "key must be a string, a buffer or an object";
     var supportsKeyObjects = typeof crypto2.createPublicKey === "function";
+    var supportsOneShotSign = typeof crypto2.sign === "function";
     if (supportsKeyObjects) {
       MSG_INVALID_VERIFIER_KEY += " or a KeyObject";
       MSG_INVALID_SECRET += "or a KeyObject";
@@ -40153,16 +40483,23 @@ var require_jwa = __commonJS({
         return verifier.verify(publicKey, signature, "base64");
       };
     }
+    function isKeyOptions(key) {
+      return typeof key === "object" && key !== null && "key" in key;
+    }
     function createPSSKeySigner(bits) {
       return function sign(thing, privateKey) {
         checkIsPrivateKey(privateKey);
         thing = normalizeInput(thing);
-        var signer = crypto2.createSign("RSA-SHA" + bits);
-        var sig = (signer.update(thing), signer.sign({
-          key: privateKey,
-          padding: crypto2.constants.RSA_PKCS1_PSS_PADDING,
-          saltLength: crypto2.constants.RSA_PSS_SALTLEN_DIGEST
-        }, "base64"));
+        var options = isKeyOptions(privateKey) ? Object.assign({}, privateKey) : { key: privateKey };
+        options.padding = crypto2.constants.RSA_PKCS1_PSS_PADDING;
+        options.saltLength = crypto2.constants.RSA_PSS_SALTLEN_DIGEST;
+        var sig;
+        if (supportsOneShotSign) {
+          sig = crypto2.sign("sha" + bits, Buffer2.from(thing), options).toString("base64");
+        } else {
+          var signer = crypto2.createSign("RSA-SHA" + bits);
+          sig = (signer.update(thing), signer.sign(options, "base64"));
+        }
         return fromBase64(sig);
       };
     }
@@ -43738,9 +44075,9 @@ var require_jsonwebtoken = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/jwt/validation/ValidationToken.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/jwt/validation/ValidationToken.js
 var require_ValidationToken = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/jwt/validation/ValidationToken.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/jwt/validation/ValidationToken.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -43863,9 +44200,9 @@ var require_ValidationToken = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/RequestClient.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/RequestClient.js
 var require_RequestClient = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/RequestClient.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/RequestClient.js"(exports2, module2) {
     "use strict";
     var __createBinding = exports2 && exports2.__createBinding || (Object.create ? (function(o, m, k, k2) {
       if (k2 === void 0) k2 = k;
@@ -44145,13 +44482,13 @@ var require_RequestClient = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/package.json
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/package.json
 var require_package = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/package.json"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/package.json"(exports2, module2) {
     module2.exports = {
       name: "twilio",
       description: "A Twilio helper library",
-      version: "6.4.0",
+      version: "6.4.1",
       author: "API Team <api@twilio.com>",
       contributors: [
         {
@@ -44226,9 +44563,9 @@ var require_package = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/RestException.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/RestException.js
 var require_RestException = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/RestException.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/RestException.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     var RestException = class extends Error {
@@ -44260,9 +44597,9 @@ var require_RestException = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/BaseTwilio.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/BaseTwilio.js
 var require_BaseTwilio = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/BaseTwilio.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/BaseTwilio.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -44477,9 +44814,9 @@ var require_BaseTwilio = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/utility.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/utility.js
 var require_utility = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/utility.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/utility.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.trim = void 0;
@@ -44496,9 +44833,9 @@ var require_utility = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/Domain.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/Domain.js
 var require_Domain = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/Domain.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/Domain.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     var utility_1 = require_utility();
@@ -44552,9 +44889,9 @@ var require_Domain = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/TwilioServiceException.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/TwilioServiceException.js
 var require_TwilioServiceException = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/TwilioServiceException.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/TwilioServiceException.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     var TwilioServiceException = class extends Error {
@@ -44602,9 +44939,9 @@ var require_TwilioServiceException = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/Version.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/Version.js
 var require_Version = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/Version.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/Version.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -45653,9 +45990,9 @@ var require_utc = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/deserialize.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/deserialize.js
 var require_deserialize = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/deserialize.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/deserialize.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -45701,9 +46038,9 @@ var require_deserialize = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/serialize.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/serialize.js
 var require_serialize = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/serialize.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/serialize.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -45790,9 +46127,9 @@ var require_serialize = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/authTokenPromotion.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/authTokenPromotion.js
 var require_authTokenPromotion = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/authTokenPromotion.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/authTokenPromotion.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.AuthTokenPromotionInstance = exports2.AuthTokenPromotionContextImpl = void 0;
@@ -45928,9 +46265,9 @@ var require_authTokenPromotion = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/bulkConsents.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/bulkConsents.js
 var require_bulkConsents = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/bulkConsents.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/bulkConsents.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.BulkConsentsInstance = void 0;
@@ -46021,9 +46358,9 @@ var require_bulkConsents = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/bulkContacts.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/bulkContacts.js
 var require_bulkContacts = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/bulkContacts.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/bulkContacts.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.BulkContactsInstance = void 0;
@@ -46114,9 +46451,9 @@ var require_bulkContacts = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/complianceSignalsCheck.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/complianceSignalsCheck.js
 var require_complianceSignalsCheck = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/complianceSignalsCheck.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/complianceSignalsCheck.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ComplianceSignalsCheckInstance = exports2.CreateComplianceSignalsCheckRequest = exports2.AccountsV1ComplianceSignalsCheckSignalsQuietHoursSendingWindow = exports2.AccountsV1ComplianceSignalsCheckSignalsQuietHoursLocation = exports2.AccountsV1ComplianceSignalsCheckSignalsQuietHours = exports2.AccountsV1ComplianceSignalsCheckSignals = void 0;
@@ -46254,9 +46591,9 @@ var require_complianceSignalsCheck = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/Page.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/Page.js
 var require_Page = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/Page.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/Page.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -46441,9 +46778,9 @@ var require_Page = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/credential/aws.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/credential/aws.js
 var require_aws = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/credential/aws.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/credential/aws.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -46838,9 +47175,9 @@ var require_aws = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/credential/publicKey.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/credential/publicKey.js
 var require_publicKey = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/credential/publicKey.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/credential/publicKey.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -47235,9 +47572,9 @@ var require_publicKey = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/credential.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/credential.js
 var require_credential = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/credential.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/credential.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.CredentialListInstance = CredentialListInstance;
@@ -47278,9 +47615,9 @@ var require_credential = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/messagingGeopermissions.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/messagingGeopermissions.js
 var require_messagingGeopermissions = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/messagingGeopermissions.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/messagingGeopermissions.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.MessagingGeopermissionsInstance = void 0;
@@ -47418,9 +47755,190 @@ var require_messagingGeopermissions = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/messagingSmsPumpingProtection.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/messagingGeopermissionsInheritance.js
+var require_messagingGeopermissionsInheritance = __commonJS({
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/messagingGeopermissionsInheritance.js"(exports2) {
+    "use strict";
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.MessagingGeopermissionsInheritanceInstance = exports2.MessagingGeopermissionsInheritanceContextImpl = exports2.UpdateMessagingGeopermissionsInheritanceRequest = void 0;
+    exports2.MessagingGeopermissionsInheritanceListInstance = MessagingGeopermissionsInheritanceListInstance;
+    var util_1 = require("util");
+    var deserialize = require_deserialize();
+    var serialize = require_serialize();
+    var UpdateMessagingGeopermissionsInheritanceRequest = class {
+      constructor(payload) {
+        this.inheritance = payload["inheritance"];
+      }
+    };
+    exports2.UpdateMessagingGeopermissionsInheritanceRequest = UpdateMessagingGeopermissionsInheritanceRequest;
+    var MessagingGeopermissionsInheritanceContextImpl = class {
+      constructor(_version) {
+        this._version = _version;
+        this._solution = {};
+        this._uri = `/Messaging/GeoPermissions/Inheritance`;
+      }
+      fetch(callback) {
+        const headers = {};
+        headers["Accept"] = "application/json";
+        const instance = this;
+        let operationVersion = instance._version, operationPromise = operationVersion.fetch({
+          uri: instance._uri,
+          method: "get",
+          headers
+        });
+        operationPromise = operationPromise.then((payload) => new MessagingGeopermissionsInheritanceInstance(operationVersion, payload));
+        operationPromise = instance._version.setPromiseCallback(operationPromise, callback);
+        return operationPromise;
+      }
+      fetchWithHttpInfo(callback) {
+        const headers = {};
+        headers["Accept"] = "application/json";
+        const instance = this;
+        let operationVersion = instance._version;
+        let operationPromise = operationVersion.fetchWithResponseInfo({
+          uri: instance._uri,
+          method: "get",
+          headers
+        }).then((response) => ({
+          ...response,
+          body: new MessagingGeopermissionsInheritanceInstance(operationVersion, response.body)
+        }));
+        operationPromise = instance._version.setPromiseCallback(operationPromise, callback);
+        return operationPromise;
+      }
+      update(params, headers, callback) {
+        if (params === null || params === void 0) {
+          throw new Error('Required parameter "params" missing.');
+        }
+        let data = {};
+        data = params;
+        if (headers === null || headers === void 0) {
+          headers = {};
+        }
+        headers["Content-Type"] = "application/json";
+        headers["Accept"] = "application/json";
+        const instance = this;
+        let operationVersion = instance._version, operationPromise = operationVersion.update({
+          uri: instance._uri,
+          method: "put",
+          data,
+          headers
+        });
+        operationPromise = operationPromise.then((payload) => new MessagingGeopermissionsInheritanceInstance(operationVersion, payload));
+        operationPromise = instance._version.setPromiseCallback(operationPromise, callback);
+        return operationPromise;
+      }
+      updateWithHttpInfo(params, headers, callback) {
+        if (params === null || params === void 0) {
+          throw new Error('Required parameter "params" missing.');
+        }
+        let data = {};
+        data = params;
+        if (headers === null || headers === void 0) {
+          headers = {};
+        }
+        headers["Content-Type"] = "application/json";
+        headers["Accept"] = "application/json";
+        const instance = this;
+        let operationVersion = instance._version;
+        let operationPromise = operationVersion.updateWithResponseInfo({
+          uri: instance._uri,
+          method: "put",
+          data,
+          headers
+        }).then((response) => ({
+          ...response,
+          body: new MessagingGeopermissionsInheritanceInstance(operationVersion, response.body)
+        }));
+        operationPromise = instance._version.setPromiseCallback(operationPromise, callback);
+        return operationPromise;
+      }
+      /**
+       * Provide a user-friendly representation
+       *
+       * @returns Object
+       */
+      toJSON() {
+        return this._solution;
+      }
+      [util_1.inspect.custom](_depth, options) {
+        return (0, util_1.inspect)(this.toJSON(), options);
+      }
+    };
+    exports2.MessagingGeopermissionsInheritanceContextImpl = MessagingGeopermissionsInheritanceContextImpl;
+    var MessagingGeopermissionsInheritanceInstance = class {
+      constructor(_version, payload) {
+        this._version = _version;
+        this.inheritance = payload.inheritance;
+        this._solution = {};
+      }
+      get _proxy() {
+        this._context = this._context || new MessagingGeopermissionsInheritanceContextImpl(this._version);
+        return this._context;
+      }
+      /**
+       * Fetch a MessagingGeopermissionsInheritanceInstance
+       *
+       * @param callback - Callback to handle processed record
+       *
+       * @returns Resolves to processed MessagingGeopermissionsInheritanceInstance
+       */
+      fetch(callback) {
+        return this._proxy.fetch(callback);
+      }
+      /**
+       * Fetch a MessagingGeopermissionsInheritanceInstance and return HTTP info
+       *
+       * @param callback - Callback to handle processed record
+       *
+       * @returns Resolves to processed MessagingGeopermissionsInheritanceInstance with HTTP metadata
+       */
+      fetchWithHttpInfo(callback) {
+        return this._proxy.fetchWithHttpInfo(callback);
+      }
+      update(params, callback) {
+        return this._proxy.update(params, callback);
+      }
+      updateWithHttpInfo(params, callback) {
+        return this._proxy.updateWithHttpInfo(params, callback);
+      }
+      /**
+       * Provide a user-friendly representation
+       *
+       * @returns Object
+       */
+      toJSON() {
+        return {
+          inheritance: this.inheritance
+        };
+      }
+      [util_1.inspect.custom](_depth, options) {
+        return (0, util_1.inspect)(this.toJSON(), options);
+      }
+    };
+    exports2.MessagingGeopermissionsInheritanceInstance = MessagingGeopermissionsInheritanceInstance;
+    function MessagingGeopermissionsInheritanceListInstance(version) {
+      const instance = (() => instance.get());
+      instance.get = function get() {
+        return new MessagingGeopermissionsInheritanceContextImpl(version);
+      };
+      instance._version = version;
+      instance._solution = {};
+      instance._uri = ``;
+      instance.toJSON = function toJSON() {
+        return instance._solution;
+      };
+      instance[util_1.inspect.custom] = function inspectImpl(_depth, options) {
+        return (0, util_1.inspect)(instance.toJSON(), options);
+      };
+      return instance;
+    }
+  }
+});
+
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/messagingSmsPumpingProtection.js
 var require_messagingSmsPumpingProtection = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/messagingSmsPumpingProtection.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/messagingSmsPumpingProtection.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.MessagingSmsPumpingProtectionInstance = exports2.AccountsV1MessagingSmsPumpingProtectionCountrySpecificProtectionLevel = void 0;
@@ -47565,9 +48083,9 @@ var require_messagingSmsPumpingProtection = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/safelist.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/safelist.js
 var require_safelist = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/safelist.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/safelist.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.SafelistInstance = void 0;
@@ -47751,9 +48269,9 @@ var require_safelist = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/secondaryAuthToken.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/secondaryAuthToken.js
 var require_secondaryAuthToken = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/secondaryAuthToken.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/v1/secondaryAuthToken.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.SecondaryAuthTokenInstance = exports2.SecondaryAuthTokenContextImpl = void 0;
@@ -47941,9 +48459,9 @@ var require_secondaryAuthToken = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/V1.js
 var require_V1 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/accounts/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/accounts/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -47956,6 +48474,7 @@ var require_V1 = __commonJS({
     var complianceSignalsCheck_1 = require_complianceSignalsCheck();
     var credential_1 = require_credential();
     var messagingGeopermissions_1 = require_messagingGeopermissions();
+    var messagingGeopermissionsInheritance_1 = require_messagingGeopermissionsInheritance();
     var messagingSmsPumpingProtection_1 = require_messagingSmsPumpingProtection();
     var safelist_1 = require_safelist();
     var secondaryAuthToken_1 = require_secondaryAuthToken();
@@ -47998,6 +48517,11 @@ var require_V1 = __commonJS({
         this._messagingGeopermissions = this._messagingGeopermissions || (0, messagingGeopermissions_1.MessagingGeopermissionsListInstance)(this);
         return this._messagingGeopermissions;
       }
+      /** Getter for messagingGeopermissionsInheritance resource */
+      get messagingGeopermissionsInheritance() {
+        this._messagingGeopermissionsInheritance = this._messagingGeopermissionsInheritance || (0, messagingGeopermissionsInheritance_1.MessagingGeopermissionsInheritanceListInstance)(this);
+        return this._messagingGeopermissionsInheritance;
+      }
       /** Getter for messagingSmsPumpingProtection resource */
       get messagingSmsPumpingProtection() {
         this._messagingSmsPumpingProtection = this._messagingSmsPumpingProtection || (0, messagingSmsPumpingProtection_1.MessagingSmsPumpingProtectionListInstance)(this);
@@ -48018,9 +48542,9 @@ var require_V1 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/AccountsBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/AccountsBase.js
 var require_AccountsBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/AccountsBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/AccountsBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -48045,9 +48569,9 @@ var require_AccountsBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Accounts.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Accounts.js
 var require_Accounts = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Accounts.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Accounts.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -48080,9 +48604,9 @@ var require_Accounts = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/address/dependentPhoneNumber.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/address/dependentPhoneNumber.js
 var require_dependentPhoneNumber = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/address/dependentPhoneNumber.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/address/dependentPhoneNumber.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -48290,9 +48814,9 @@ var require_dependentPhoneNumber = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/address.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/address.js
 var require_address = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/address.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/address.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -48820,9 +49344,9 @@ var require_address = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/application.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/application.js
 var require_application = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/application.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/application.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -49371,9 +49895,9 @@ var require_application = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/authorizedConnectApp.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/authorizedConnectApp.js
 var require_authorizedConnectApp = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/authorizedConnectApp.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/authorizedConnectApp.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -49627,9 +50151,9 @@ var require_authorizedConnectApp = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/local.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/local.js
 var require_local = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/local.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/local.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -49883,9 +50407,9 @@ var require_local = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/machineToMachine.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/machineToMachine.js
 var require_machineToMachine = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/machineToMachine.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/machineToMachine.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -50139,9 +50663,9 @@ var require_machineToMachine = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/mobile.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/mobile.js
 var require_mobile = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/mobile.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/mobile.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -50395,9 +50919,9 @@ var require_mobile = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/national.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/national.js
 var require_national = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/national.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/national.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -50651,9 +51175,9 @@ var require_national = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/sharedCost.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/sharedCost.js
 var require_sharedCost = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/sharedCost.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/sharedCost.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -50907,9 +51431,9 @@ var require_sharedCost = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/tollFree.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/tollFree.js
 var require_tollFree = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/tollFree.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/tollFree.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -51163,9 +51687,9 @@ var require_tollFree = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/voip.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/voip.js
 var require_voip = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/voip.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry/voip.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -51419,9 +51943,9 @@ var require_voip = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry.js
 var require_availablePhoneNumberCountry = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/availablePhoneNumberCountry.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -51746,9 +52270,9 @@ var require_availablePhoneNumberCountry = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/balance.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/balance.js
 var require_balance = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/balance.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/balance.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.BalanceInstance = void 0;
@@ -51827,9 +52351,9 @@ var require_balance = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/event.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/event.js
 var require_event = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/event.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/event.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -51989,9 +52513,9 @@ var require_event = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/notification.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/notification.js
 var require_notification = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/notification.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/notification.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -52282,9 +52806,9 @@ var require_notification = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/payment.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/payment.js
 var require_payment = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/payment.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/payment.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.PaymentInstance = exports2.PaymentContextImpl = void 0;
@@ -52571,9 +53095,9 @@ var require_payment = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/recording.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/recording.js
 var require_recording = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/recording.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/recording.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -53036,9 +53560,9 @@ var require_recording = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/siprec.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/siprec.js
 var require_siprec = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/siprec.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/siprec.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.SiprecInstance = exports2.SiprecContextImpl = void 0;
@@ -54049,9 +54573,9 @@ var require_siprec = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/stream.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/stream.js
 var require_stream = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/stream.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/stream.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.StreamInstance = exports2.StreamContextImpl = void 0;
@@ -55060,9 +55584,9 @@ var require_stream = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/transcription.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/transcription.js
 var require_transcription = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/transcription.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/transcription.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.TranscriptionInstance = exports2.TranscriptionContextImpl = void 0;
@@ -55333,9 +55857,9 @@ var require_transcription = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/userDefinedMessage.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/userDefinedMessage.js
 var require_userDefinedMessage = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/userDefinedMessage.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/userDefinedMessage.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.UserDefinedMessageInstance = void 0;
@@ -55443,9 +55967,9 @@ var require_userDefinedMessage = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/userDefinedMessageSubscription.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/userDefinedMessageSubscription.js
 var require_userDefinedMessageSubscription = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/userDefinedMessageSubscription.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call/userDefinedMessageSubscription.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.UserDefinedMessageSubscriptionInstance = exports2.UserDefinedMessageSubscriptionContextImpl = void 0;
@@ -55637,9 +56161,9 @@ var require_userDefinedMessageSubscription = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call.js
 var require_call = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/call.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -56401,9 +56925,9 @@ var require_call = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/conference/participant.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/conference/participant.js
 var require_participant = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/conference/participant.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/conference/participant.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -57120,9 +57644,9 @@ var require_participant = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/conference/recording.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/conference/recording.js
 var require_recording2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/conference/recording.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/conference/recording.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -57510,9 +58034,9 @@ var require_recording2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/conference.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/conference.js
 var require_conference = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/conference.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/conference.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -57890,9 +58414,9 @@ var require_conference = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/connectApp.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/connectApp.js
 var require_connectApp = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/connectApp.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/connectApp.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -58276,9 +58800,9 @@ var require_connectApp = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/assignedAddOn/assignedAddOnExtension.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/assignedAddOn/assignedAddOnExtension.js
 var require_assignedAddOnExtension = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/assignedAddOn/assignedAddOnExtension.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/assignedAddOn/assignedAddOnExtension.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -58548,9 +59072,9 @@ var require_assignedAddOnExtension = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/assignedAddOn.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/assignedAddOn.js
 var require_assignedAddOn = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/assignedAddOn.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/assignedAddOn.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -58913,9 +59437,9 @@ var require_assignedAddOn = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/local.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/local.js
 var require_local2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/local.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/local.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -59287,9 +59811,9 @@ var require_local2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/mobile.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/mobile.js
 var require_mobile2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/mobile.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/mobile.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -59661,9 +60185,9 @@ var require_mobile2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/tollFree.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/tollFree.js
 var require_tollFree2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/tollFree.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber/tollFree.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -60035,9 +60559,9 @@ var require_tollFree2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber.js
 var require_incomingPhoneNumber = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/incomingPhoneNumber.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -60724,9 +61248,9 @@ var require_incomingPhoneNumber = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/key.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/key.js
 var require_key = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/key.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/key.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -61068,9 +61592,9 @@ var require_key = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/message/feedback.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/message/feedback.js
 var require_feedback = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/message/feedback.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/message/feedback.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.FeedbackInstance = void 0;
@@ -61180,9 +61704,9 @@ var require_feedback = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/message/media.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/message/media.js
 var require_media = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/message/media.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/message/media.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -61491,9 +62015,9 @@ var require_media = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/message.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/message.js
 var require_message = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/message.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/message.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -62060,9 +62584,9 @@ var require_message = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/newKey.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/newKey.js
 var require_newKey = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/newKey.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/newKey.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.NewKeyInstance = void 0;
@@ -62167,9 +62691,9 @@ var require_newKey = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/newSigningKey.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/newSigningKey.js
 var require_newSigningKey = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/newSigningKey.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/newSigningKey.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.NewSigningKeyInstance = void 0;
@@ -62274,9 +62798,9 @@ var require_newSigningKey = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/notification.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/notification.js
 var require_notification2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/notification.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/notification.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -62561,9 +63085,9 @@ var require_notification2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/outgoingCallerId.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/outgoingCallerId.js
 var require_outgoingCallerId = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/outgoingCallerId.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/outgoingCallerId.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -62919,9 +63443,9 @@ var require_outgoingCallerId = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/queue/member.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/queue/member.js
 var require_member = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/queue/member.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/queue/member.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -63233,9 +63757,9 @@ var require_member = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/queue.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/queue.js
 var require_queue = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/queue.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/queue.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -63653,9 +64177,9 @@ var require_queue = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording/addOnResult/payload/data.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording/addOnResult/payload/data.js
 var require_data = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording/addOnResult/payload/data.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording/addOnResult/payload/data.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.DataInstance = exports2.DataContextImpl = void 0;
@@ -63795,9 +64319,9 @@ var require_data = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording/addOnResult/payload.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording/addOnResult/payload.js
 var require_payload = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording/addOnResult/payload.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording/addOnResult/payload.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -64124,9 +64648,9 @@ var require_payload = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording/addOnResult.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording/addOnResult.js
 var require_addOnResult = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording/addOnResult.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording/addOnResult.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -64440,9 +64964,9 @@ var require_addOnResult = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording/transcription.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording/transcription.js
 var require_transcription2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording/transcription.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording/transcription.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -64751,9 +65275,9 @@ var require_transcription2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording.js
 var require_recording3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/recording.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -65120,9 +65644,9 @@ var require_recording3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/shortCode.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/shortCode.js
 var require_shortCode = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/shortCode.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/shortCode.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -65466,9 +65990,9 @@ var require_shortCode = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/signingKey.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/signingKey.js
 var require_signingKey = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/signingKey.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/signingKey.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -65810,9 +66334,9 @@ var require_signingKey = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/credentialList/credential.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/credentialList/credential.js
 var require_credential2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/credentialList/credential.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/credentialList/credential.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -66221,9 +66745,9 @@ var require_credential2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/credentialList.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/credentialList.js
 var require_credentialList = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/credentialList.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/credentialList.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -66627,9 +67151,9 @@ var require_credentialList = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeCalls/authCallsCredentialListMapping.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeCalls/authCallsCredentialListMapping.js
 var require_authCallsCredentialListMapping = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeCalls/authCallsCredentialListMapping.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeCalls/authCallsCredentialListMapping.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -66969,9 +67493,9 @@ var require_authCallsCredentialListMapping = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeCalls/authCallsIpAccessControlListMapping.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeCalls/authCallsIpAccessControlListMapping.js
 var require_authCallsIpAccessControlListMapping = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeCalls/authCallsIpAccessControlListMapping.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeCalls/authCallsIpAccessControlListMapping.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -67311,9 +67835,9 @@ var require_authCallsIpAccessControlListMapping = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeCalls.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeCalls.js
 var require_authTypeCalls = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeCalls.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeCalls.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.AuthTypeCallsListInstance = AuthTypeCallsListInstance;
@@ -67361,9 +67885,9 @@ var require_authTypeCalls = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeRegistrations/authRegistrationsCredentialListMapping.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeRegistrations/authRegistrationsCredentialListMapping.js
 var require_authRegistrationsCredentialListMapping = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeRegistrations/authRegistrationsCredentialListMapping.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeRegistrations/authRegistrationsCredentialListMapping.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -67703,9 +68227,9 @@ var require_authRegistrationsCredentialListMapping = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeRegistrations.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeRegistrations.js
 var require_authTypeRegistrations = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeRegistrations.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes/authTypeRegistrations.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.AuthTypeRegistrationsListInstance = AuthTypeRegistrationsListInstance;
@@ -67744,9 +68268,9 @@ var require_authTypeRegistrations = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes.js
 var require_authTypes = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/authTypes.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.AuthTypesListInstance = AuthTypesListInstance;
@@ -67794,9 +68318,9 @@ var require_authTypes = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/credentialListMapping.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/credentialListMapping.js
 var require_credentialListMapping = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/credentialListMapping.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/credentialListMapping.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -68140,9 +68664,9 @@ var require_credentialListMapping = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/ipAccessControlListMapping.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/ipAccessControlListMapping.js
 var require_ipAccessControlListMapping = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/ipAccessControlListMapping.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain/ipAccessControlListMapping.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -68486,9 +69010,9 @@ var require_ipAccessControlListMapping = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain.js
 var require_domain = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/domain.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -69040,9 +69564,9 @@ var require_domain = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/ipAccessControlList/ipAddress.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/ipAccessControlList/ipAddress.js
 var require_ipAddress = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/ipAccessControlList/ipAddress.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/ipAccessControlList/ipAddress.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -69471,9 +69995,9 @@ var require_ipAddress = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/ipAccessControlList.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/ipAccessControlList.js
 var require_ipAccessControlList = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/ipAccessControlList.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip/ipAccessControlList.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -69877,9 +70401,9 @@ var require_ipAccessControlList = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip.js
 var require_sip = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/sip.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.SipListInstance = SipListInstance;
@@ -69933,9 +70457,9 @@ var require_sip = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/token.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/token.js
 var require_token = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/token.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/token.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.TokenInstance = exports2.ApiV2010AccountTokenIceServers = void 0;
@@ -70053,9 +70577,9 @@ var require_token = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/transcription.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/transcription.js
 var require_transcription3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/transcription.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/transcription.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -70358,9 +70882,9 @@ var require_transcription3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/allTime.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/allTime.js
 var require_allTime = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/allTime.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/allTime.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -70559,9 +71083,9 @@ var require_allTime = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/daily.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/daily.js
 var require_daily = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/daily.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/daily.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -70760,9 +71284,9 @@ var require_daily = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/lastMonth.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/lastMonth.js
 var require_lastMonth = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/lastMonth.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/lastMonth.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -70961,9 +71485,9 @@ var require_lastMonth = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/monthly.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/monthly.js
 var require_monthly = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/monthly.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/monthly.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -71162,9 +71686,9 @@ var require_monthly = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/thisMonth.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/thisMonth.js
 var require_thisMonth = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/thisMonth.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/thisMonth.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -71363,9 +71887,9 @@ var require_thisMonth = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/today.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/today.js
 var require_today = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/today.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/today.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -71564,9 +72088,9 @@ var require_today = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/yearly.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/yearly.js
 var require_yearly = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/yearly.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/yearly.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -71765,9 +72289,9 @@ var require_yearly = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/yesterday.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/yesterday.js
 var require_yesterday = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/yesterday.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record/yesterday.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -71966,9 +72490,9 @@ var require_yesterday = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record.js
 var require_record = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/record.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -72239,9 +72763,9 @@ var require_record = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/trigger.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/trigger.js
 var require_trigger = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/trigger.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage/trigger.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -72706,9 +73230,9 @@ var require_trigger = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage.js
 var require_usage = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/usage.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.UsageListInstance = UsageListInstance;
@@ -72753,9 +73277,9 @@ var require_usage = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/validationRequest.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/validationRequest.js
 var require_validationRequest = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/validationRequest.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account/validationRequest.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ValidationRequestInstance = void 0;
@@ -72878,9 +73402,9 @@ var require_validationRequest = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account.js
 var require_account = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/v2010/account.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -73511,9 +74035,9 @@ var require_account = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/V2010.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/V2010.js
 var require_V2010 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/api/V2010.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/api/V2010.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -73545,9 +74069,9 @@ var require_V2010 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ApiBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ApiBase.js
 var require_ApiBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ApiBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ApiBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -73572,9 +74096,9 @@ var require_ApiBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Api.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Api.js
 var require_Api = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Api.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Api.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -73760,9 +74284,9 @@ var require_Api = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/export/day.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/export/day.js
 var require_day = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/export/day.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/export/day.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -74004,9 +74528,9 @@ var require_day = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/export/exportCustomJob.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/export/exportCustomJob.js
 var require_exportCustomJob = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/export/exportCustomJob.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/export/exportCustomJob.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -74256,9 +74780,9 @@ var require_exportCustomJob = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/export/job.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/export/job.js
 var require_job = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/export/job.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/export/job.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.JobInstance = exports2.JobContextImpl = void 0;
@@ -74446,9 +74970,9 @@ var require_job = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/export.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/export.js
 var require_export = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/export.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/export.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ExportInstance = exports2.ExportContextImpl = void 0;
@@ -74607,9 +75131,9 @@ var require_export = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/exportConfiguration.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/exportConfiguration.js
 var require_exportConfiguration = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/exportConfiguration.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/v1/exportConfiguration.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ExportConfigurationInstance = exports2.ExportConfigurationContextImpl = void 0;
@@ -74806,9 +75330,9 @@ var require_exportConfiguration = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/V1.js
 var require_V12 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/bulkexports/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -74841,9 +75365,9 @@ var require_V12 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/BulkexportsBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/BulkexportsBase.js
 var require_BulkexportsBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/BulkexportsBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/BulkexportsBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -74868,9 +75392,9 @@ var require_BulkexportsBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Bulkexports.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Bulkexports.js
 var require_Bulkexports = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Bulkexports.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Bulkexports.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -74896,9 +75420,9 @@ var require_Bulkexports = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/credential.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/credential.js
 var require_credential3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/credential.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/credential.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -75333,9 +75857,9 @@ var require_credential3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/channel/invite.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/channel/invite.js
 var require_invite = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/channel/invite.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/channel/invite.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -75693,9 +76217,9 @@ var require_invite = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/channel/member.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/channel/member.js
 var require_member2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/channel/member.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/channel/member.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -76116,9 +76640,9 @@ var require_member2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/channel/message.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/channel/message.js
 var require_message2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/channel/message.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/channel/message.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -76547,9 +77071,9 @@ var require_message2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/channel.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/channel.js
 var require_channel = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/channel.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/channel.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -77017,9 +77541,9 @@ var require_channel = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/role.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/role.js
 var require_role = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/role.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/role.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -77432,9 +77956,9 @@ var require_role = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/user/userChannel.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/user/userChannel.js
 var require_userChannel = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/user/userChannel.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/user/userChannel.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -77606,9 +78130,9 @@ var require_userChannel = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/user.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/user.js
 var require_user = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/user.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service/user.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -78048,9 +78572,9 @@ var require_user = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service.js
 var require_service = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v1/service.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -78712,9 +79236,9 @@ var require_service = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/V1.js
 var require_V13 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -78747,9 +79271,9 @@ var require_V13 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/credential.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/credential.js
 var require_credential4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/credential.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/credential.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -79184,9 +79708,9 @@ var require_credential4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/binding.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/binding.js
 var require_binding = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/binding.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/binding.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -79495,9 +80019,9 @@ var require_binding = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel/invite.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel/invite.js
 var require_invite2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel/invite.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel/invite.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -79855,9 +80379,9 @@ var require_invite2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel/member.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel/member.js
 var require_member3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel/member.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel/member.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -80334,9 +80858,9 @@ var require_member3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel/message.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel/message.js
 var require_message3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel/message.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel/message.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -80823,9 +81347,9 @@ var require_message3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel/webhook.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel/webhook.js
 var require_webhook = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel/webhook.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel/webhook.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -81274,9 +81798,9 @@ var require_webhook = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel.js
 var require_channel2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/channel.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -81797,9 +82321,9 @@ var require_channel2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/role.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/role.js
 var require_role2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/role.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/role.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -82212,9 +82736,9 @@ var require_role2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/user/userBinding.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/user/userBinding.js
 var require_userBinding = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/user/userBinding.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/user/userBinding.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -82525,9 +83049,9 @@ var require_userBinding = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/user/userChannel.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/user/userChannel.js
 var require_userChannel2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/user/userChannel.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/user/userChannel.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -82911,9 +83435,9 @@ var require_userChannel2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/user.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/user.js
 var require_user2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/user.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service/user.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -83372,9 +83896,9 @@ var require_user2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service.js
 var require_service2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v2/service.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -83959,9 +84483,9 @@ var require_service2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/V2.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/V2.js
 var require_V2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/V2.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/V2.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -83994,9 +84518,9 @@ var require_V2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v3/channel.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v3/channel.js
 var require_channel3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/v3/channel.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/v3/channel.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ChannelInstance = exports2.ChannelContextImpl = void 0;
@@ -84168,9 +84692,9 @@ var require_channel3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/V3.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/V3.js
 var require_V3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/chat/V3.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/chat/V3.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -84197,9 +84721,9 @@ var require_V3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ChatBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ChatBase.js
 var require_ChatBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ChatBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ChatBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -84234,9 +84758,9 @@ var require_ChatBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Chat.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Chat.js
 var require_Chat = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Chat.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Chat.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -84269,9 +84793,9 @@ var require_Chat = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/content/approvalCreate.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/content/approvalCreate.js
 var require_approvalCreate = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/content/approvalCreate.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/content/approvalCreate.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ApprovalCreateInstance = exports2.ContentApprovalUpdateRequest = exports2.ContentApprovalRequest = void 0;
@@ -84438,9 +84962,9 @@ var require_approvalCreate = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/content/approvalFetch.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/content/approvalFetch.js
 var require_approvalFetch = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/content/approvalFetch.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/content/approvalFetch.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ApprovalFetchInstance = exports2.ApprovalFetchContextImpl = void 0;
@@ -84573,15 +85097,15 @@ var require_approvalFetch = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/content.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/content.js
 var require_content = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/content.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/content.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
     };
     Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.ContentPage = exports2.ContentInstance = exports2.ContentContextImpl = exports2.WhatsappFlows = exports2.WhatsappCard = exports2.WhatsappAuthentication = exports2.Types = exports2.TwilioText = exports2.TwilioSchedule = exports2.TwilioQuickReply = exports2.TwilioMedia = exports2.TwilioLocation = exports2.TwilioListPicker = exports2.TwilioFlows = exports2.TwilioCatalog = exports2.TwilioCarousel = exports2.TwilioCard = exports2.TwilioCallToAction = exports2.QuickReplyAction = exports2.ListItem = exports2.FlowsPageComponent = exports2.FlowsPage = exports2.ContentUpdateRequest = exports2.ContentCreateRequest = exports2.CatalogItem = exports2.CarouselCard = exports2.CarouselAction = exports2.CardAction = exports2.CallToActionAction = exports2.AuthenticationAction = void 0;
+    exports2.ContentPage = exports2.ContentInstance = exports2.ContentContextImpl = exports2.WhatsappFlows = exports2.WhatsappCard = exports2.WhatsappAuthentication = exports2.Types = exports2.TwilioText = exports2.TwilioSchedule = exports2.TwilioQuickReply = exports2.TwilioPay = exports2.TwilioMedia = exports2.TwilioLocation = exports2.TwilioListPicker = exports2.TwilioFlows = exports2.TwilioCatalog = exports2.TwilioCarousel = exports2.TwilioCard = exports2.TwilioCallToAction = exports2.QuickReplyAction = exports2.PayPix = exports2.PayPaymentOffsiteCard = exports2.PayPaymentLink = exports2.PayOffsiteCardPay = exports2.PayBoleto = exports2.ListItem = exports2.FlowsPageComponent = exports2.FlowsPage = exports2.ContentUpdateRequest = exports2.ContentCreateRequest = exports2.CatalogItem = exports2.CarouselCard = exports2.CarouselAction = exports2.CardAction = exports2.CallToActionAction = exports2.AuthenticationAction = void 0;
     exports2.ContentListInstance = ContentListInstance;
     var util_1 = require("util");
     var Page_1 = __importDefault(require_Page());
@@ -84702,6 +85226,46 @@ var require_content = __commonJS({
       }
     };
     exports2.ListItem = ListItem;
+    var PayBoleto = class {
+      constructor(payload) {
+        this.type = payload["type"];
+        this.digitableLine = payload["digitable_line"];
+        this.status = payload["status"];
+      }
+    };
+    exports2.PayBoleto = PayBoleto;
+    var PayOffsiteCardPay = class {
+      constructor(payload) {
+        this.lastFourDigits = payload["last_four_digits"];
+        this.credentialId = payload["credential_id"];
+      }
+    };
+    exports2.PayOffsiteCardPay = PayOffsiteCardPay;
+    var PayPaymentLink = class {
+      constructor(payload) {
+        this.type = payload["type"];
+        this.uri = payload["uri"];
+        this.status = payload["status"];
+      }
+    };
+    exports2.PayPaymentLink = PayPaymentLink;
+    var PayPaymentOffsiteCard = class {
+      constructor(payload) {
+        this.type = payload["type"];
+        this.offsiteCardPay = payload["offsite_card_pay"];
+      }
+    };
+    exports2.PayPaymentOffsiteCard = PayPaymentOffsiteCard;
+    var PayPix = class {
+      constructor(payload) {
+        this.type = payload["type"];
+        this.code = payload["code"];
+        this.key = payload["key"];
+        this.keyType = payload["key_type"];
+        this.status = payload["status"];
+      }
+    };
+    exports2.PayPix = PayPix;
     var QuickReplyAction = class {
       constructor(payload) {
         this.type = payload["type"];
@@ -84780,6 +85344,28 @@ var require_content = __commonJS({
       }
     };
     exports2.TwilioMedia = TwilioMedia;
+    var TwilioPay = class {
+      constructor(payload) {
+        this.paymentId = payload["payment_id"];
+        this.body = payload["body"];
+        this.merchantName = payload["merchant_name"];
+        this.merchantIdentifier = payload["merchant_identifier"];
+        this.countryCode = payload["country_code"];
+        this.currencyCode = payload["currency_code"];
+        this.items = payload["items"];
+        this.paymentUrl = payload["payment_url"];
+        this.pix = payload["pix"];
+        this.boleto = payload["boleto"];
+        this.paymentLink = payload["payment_link"];
+        this.paymentOffsiteCard = payload["payment_offsite_card"];
+        this.orderExpiration = payload["order_expiration"];
+        this.orderExpirationDescription = payload["order_expiration_description"];
+        this.subtotalAmount = payload["subtotal_amount"];
+        this.totalLabel = payload["total_label"];
+        this.totalAmount = payload["total_amount"];
+      }
+    };
+    exports2.TwilioPay = TwilioPay;
     var TwilioQuickReply = class {
       constructor(payload) {
         this.body = payload["body"];
@@ -84814,6 +85400,7 @@ var require_content = __commonJS({
         this.twilioCarousel = payload["twilio/carousel"];
         this.twilioFlows = payload["twilio/flows"];
         this.twilioSchedule = payload["twilio/schedule"];
+        this.twilioPay = payload["twilio/pay"];
         this.whatsappCard = payload["whatsapp/card"];
         this.whatsappAuthentication = payload["whatsapp/authentication"];
         this.whatsappFlows = payload["whatsapp/flows"];
@@ -85247,9 +85834,9 @@ var require_content = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/contentAndApprovals.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/contentAndApprovals.js
 var require_contentAndApprovals = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/contentAndApprovals.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/contentAndApprovals.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -85416,9 +86003,9 @@ var require_contentAndApprovals = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/legacyContent.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/legacyContent.js
 var require_legacyContent = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/legacyContent.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/content/v1/legacyContent.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -85589,9 +86176,9 @@ var require_legacyContent = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/content/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/content/V1.js
 var require_V14 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/content/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/content/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -85630,9 +86217,9 @@ var require_V14 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/content/v2/content.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/content/v2/content.js
 var require_content2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/content/v2/content.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/content/v2/content.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -85837,9 +86424,9 @@ var require_content2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/content/v2/contentAndApprovals.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/content/v2/contentAndApprovals.js
 var require_contentAndApprovals2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/content/v2/contentAndApprovals.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/content/v2/contentAndApprovals.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -86042,9 +86629,9 @@ var require_contentAndApprovals2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/content/V2.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/content/V2.js
 var require_V22 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/content/V2.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/content/V2.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -86077,9 +86664,9 @@ var require_V22 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ContentBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ContentBase.js
 var require_ContentBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ContentBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ContentBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -86109,9 +86696,9 @@ var require_ContentBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Content.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Content.js
 var require_Content = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Content.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Content.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -86130,9 +86717,9 @@ var require_Content = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/addressConfiguration.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/addressConfiguration.js
 var require_addressConfiguration = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/addressConfiguration.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/addressConfiguration.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -86611,9 +87198,9 @@ var require_addressConfiguration = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/configuration/webhook.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/configuration/webhook.js
 var require_webhook2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/configuration/webhook.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/configuration/webhook.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.WebhookInstance = exports2.WebhookContextImpl = void 0;
@@ -86818,9 +87405,9 @@ var require_webhook2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/configuration.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/configuration.js
 var require_configuration = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/configuration.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/configuration.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ConfigurationInstance = exports2.ConfigurationContextImpl = void 0;
@@ -87030,9 +87617,9 @@ var require_configuration = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation/message/deliveryReceipt.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation/message/deliveryReceipt.js
 var require_deliveryReceipt = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation/message/deliveryReceipt.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation/message/deliveryReceipt.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -87295,9 +87882,9 @@ var require_deliveryReceipt = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation/message.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation/message.js
 var require_message4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation/message.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation/message.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -87795,9 +88382,9 @@ var require_message4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation/participant.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation/participant.js
 var require_participant2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation/participant.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation/participant.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -88282,9 +88869,9 @@ var require_participant2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation/webhook.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation/webhook.js
 var require_webhook3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation/webhook.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation/webhook.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -88721,9 +89308,9 @@ var require_webhook3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation.js
 var require_conversation = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversation.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -89271,9 +89858,9 @@ var require_conversation = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversationWithParticipants.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversationWithParticipants.js
 var require_conversationWithParticipants = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversationWithParticipants.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/conversationWithParticipants.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ConversationWithParticipantsInstance = void 0;
@@ -89440,9 +90027,9 @@ var require_conversationWithParticipants = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/credential.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/credential.js
 var require_credential5 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/credential.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/credential.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -89881,9 +90468,9 @@ var require_credential5 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/participantConversation.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/participantConversation.js
 var require_participantConversation = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/participantConversation.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/participantConversation.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -90072,9 +90659,9 @@ var require_participantConversation = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/role.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/role.js
 var require_role3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/role.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/role.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -90481,9 +91068,9 @@ var require_role3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/binding.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/binding.js
 var require_binding2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/binding.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/binding.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -90790,9 +91377,9 @@ var require_binding2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/configuration/notification.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/configuration/notification.js
 var require_notification3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/configuration/notification.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/configuration/notification.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.NotificationInstance = exports2.NotificationContextImpl = void 0;
@@ -91036,9 +91623,9 @@ var require_notification3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/configuration/webhook.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/configuration/webhook.js
 var require_webhook4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/configuration/webhook.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/configuration/webhook.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.WebhookInstance = exports2.WebhookContextImpl = void 0;
@@ -91246,9 +91833,9 @@ var require_webhook4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/configuration.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/configuration.js
 var require_configuration2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/configuration.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/configuration.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ConfigurationInstance = exports2.ConfigurationContextImpl = void 0;
@@ -91474,9 +92061,9 @@ var require_configuration2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation/message/deliveryReceipt.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation/message/deliveryReceipt.js
 var require_deliveryReceipt2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation/message/deliveryReceipt.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation/message/deliveryReceipt.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -91752,9 +92339,9 @@ var require_deliveryReceipt2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation/message.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation/message.js
 var require_message5 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation/message.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation/message.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -92260,9 +92847,9 @@ var require_message5 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation/participant.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation/participant.js
 var require_participant3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation/participant.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation/participant.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -92755,9 +93342,9 @@ var require_participant3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation/webhook.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation/webhook.js
 var require_webhook5 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation/webhook.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation/webhook.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -93202,9 +93789,9 @@ var require_webhook5 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation.js
 var require_conversation2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversation.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -93758,9 +94345,9 @@ var require_conversation2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversationWithParticipants.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversationWithParticipants.js
 var require_conversationWithParticipants2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversationWithParticipants.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/conversationWithParticipants.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ConversationWithParticipantsInstance = void 0;
@@ -93931,9 +94518,9 @@ var require_conversationWithParticipants2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/participantConversation.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/participantConversation.js
 var require_participantConversation2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/participantConversation.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/participantConversation.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -94126,9 +94713,9 @@ var require_participantConversation2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/role.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/role.js
 var require_role4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/role.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/role.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -94541,9 +95128,9 @@ var require_role4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/user/userConversation.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/user/userConversation.js
 var require_userConversation = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/user/userConversation.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/user/userConversation.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -94931,9 +95518,9 @@ var require_userConversation = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/user.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/user.js
 var require_user3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/user.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service/user.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -95389,9 +95976,9 @@ var require_user3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service.js
 var require_service3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/service.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -95800,9 +96387,9 @@ var require_service3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/user/userConversation.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/user/userConversation.js
 var require_userConversation2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/user/userConversation.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/user/userConversation.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -96183,9 +96770,9 @@ var require_userConversation2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/user.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/user.js
 var require_user4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/user.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v1/user.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -96635,9 +97222,9 @@ var require_user4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/V1.js
 var require_V15 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -96712,9 +97299,9 @@ var require_V15 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/action.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/action.js
 var require_action = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/action.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/action.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ActionInstance = exports2.ActionContextImpl = exports2.CreateConversationActionRequest = exports2.ConversationsV2SendMessagePayload = exports2.ConversationsV2SendMessageParticipant = exports2.ConversationsV2SendMessageContent = void 0;
@@ -96939,9 +97526,9 @@ var require_action = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/TokenPage.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/TokenPage.js
 var require_TokenPage = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/base/TokenPage.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/base/TokenPage.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -97120,9 +97707,9 @@ var require_TokenPage = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/communication.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/communication.js
 var require_communication = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/communication.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/communication.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -97518,9 +98105,9 @@ var require_communication = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/configuration.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/configuration.js
 var require_configuration3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/configuration.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/configuration.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -97578,6 +98165,7 @@ var require_configuration3 = __commonJS({
         this.statusCallbacks = payload["statusCallbacks"];
         this.intelligenceConfigurationIds = payload["intelligenceConfigurationIds"];
         this.memoryExtractionEnabled = payload["memoryExtractionEnabled"];
+        this.redactionConfigurationId = payload["redactionConfigurationId"];
         this.conversationsV1Bridge = payload["conversationsV1Bridge"];
       }
     };
@@ -97627,6 +98215,7 @@ var require_configuration3 = __commonJS({
         this.statusCallbacks = payload["statusCallbacks"];
         this.intelligenceConfigurationIds = payload["intelligenceConfigurationIds"];
         this.memoryExtractionEnabled = payload["memoryExtractionEnabled"];
+        this.redactionConfigurationId = payload["redactionConfigurationId"];
         this.conversationsV1Bridge = payload["conversationsV1Bridge"];
       }
     };
@@ -97654,6 +98243,7 @@ var require_configuration3 = __commonJS({
         this.statusCallbacks = payload["statusCallbacks"];
         this.intelligenceConfigurationIds = payload["intelligenceConfigurationIds"];
         this.memoryExtractionEnabled = payload["memoryExtractionEnabled"];
+        this.redactionConfigurationId = payload["redactionConfigurationId"];
         this.conversationsV1Bridge = payload["conversationsV1Bridge"];
       }
     };
@@ -98166,9 +98756,9 @@ var require_configuration3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/context.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/context.js
 var require_context = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/context.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/context.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -98515,9 +99105,9 @@ var require_context = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/conversation.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/conversation.js
 var require_conversation3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/conversation.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/conversation.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -99145,9 +99735,9 @@ var require_conversation3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/operation.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/operation.js
 var require_operation = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/operation.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/operation.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.OperationInstance = exports2.OperationContextImpl = exports2.FetchOperationStatus200ResponseError = void 0;
@@ -99294,9 +99884,9 @@ var require_operation = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/participant.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/participant.js
 var require_participant4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/participant.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/v2/participant.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -99692,9 +100282,9 @@ var require_participant4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/V2.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/V2.js
 var require_V23 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/conversations/V2.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/conversations/V2.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -99769,9 +100359,9 @@ var require_V23 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ConversationsBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ConversationsBase.js
 var require_ConversationsBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ConversationsBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ConversationsBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -99801,9 +100391,9 @@ var require_ConversationsBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Conversations.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Conversations.js
 var require_Conversations = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Conversations.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Conversations.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -99871,9 +100461,9 @@ var require_Conversations = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/eventType.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/eventType.js
 var require_eventType = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/eventType.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/eventType.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -100124,9 +100714,9 @@ var require_eventType = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/schema/schemaVersion.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/schema/schemaVersion.js
 var require_schemaVersion = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/schema/schemaVersion.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/schema/schemaVersion.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -100371,9 +100961,9 @@ var require_schemaVersion = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/schema.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/schema.js
 var require_schema = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/schema.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/schema.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.SchemaInstance = exports2.SchemaContextImpl = void 0;
@@ -100516,9 +101106,9 @@ var require_schema = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/sink/sinkTest.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/sink/sinkTest.js
 var require_sinkTest = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/sink/sinkTest.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/sink/sinkTest.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.SinkTestInstance = void 0;
@@ -100593,9 +101183,9 @@ var require_sinkTest = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/sink/sinkValidate.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/sink/sinkValidate.js
 var require_sinkValidate = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/sink/sinkValidate.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/sink/sinkValidate.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.SinkValidateInstance = void 0;
@@ -100690,9 +101280,9 @@ var require_sinkValidate = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/sink.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/sink.js
 var require_sink = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/sink.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/sink.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -101129,9 +101719,9 @@ var require_sink = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/subscription/subscribedEvent.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/subscription/subscribedEvent.js
 var require_subscribedEvent = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/subscription/subscribedEvent.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/subscription/subscribedEvent.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -101526,9 +102116,9 @@ var require_subscribedEvent = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/subscription.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/subscription.js
 var require_subscription = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/subscription.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/events/v1/subscription.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -101950,9 +102540,9 @@ var require_subscription = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/events/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/events/V1.js
 var require_V16 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/events/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/events/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -101997,9 +102587,9 @@ var require_V16 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/EventsBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/EventsBase.js
 var require_EventsBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/EventsBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/EventsBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -102024,9 +102614,9 @@ var require_EventsBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Events.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Events.js
 var require_Events = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Events.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Events.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -102066,9 +102656,9 @@ var require_Events = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/assessments.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/assessments.js
 var require_assessments = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/assessments.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/assessments.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -102482,9 +103072,9 @@ var require_assessments = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/channel.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/channel.js
 var require_channel4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/channel.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/channel.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -102866,9 +103456,9 @@ var require_channel4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/configuration.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/configuration.js
 var require_configuration4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/configuration.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/configuration.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ConfigurationInstance = exports2.ConfigurationContextImpl = void 0;
@@ -103149,9 +103739,9 @@ var require_configuration4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/flexFlow.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/flexFlow.js
 var require_flexFlow = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/flexFlow.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/flexFlow.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -103694,9 +104284,9 @@ var require_flexFlow = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsAssessmentsComment.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsAssessmentsComment.js
 var require_insightsAssessmentsComment = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsAssessmentsComment.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsAssessmentsComment.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -103972,9 +104562,9 @@ var require_insightsAssessmentsComment = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsConversations.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsConversations.js
 var require_insightsConversations = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsConversations.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsConversations.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -104139,9 +104729,9 @@ var require_insightsConversations = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsQuestionnaires.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsQuestionnaires.js
 var require_insightsQuestionnaires = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsQuestionnaires.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsQuestionnaires.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -104586,9 +105176,9 @@ var require_insightsQuestionnaires = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsQuestionnairesCategory.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsQuestionnairesCategory.js
 var require_insightsQuestionnairesCategory = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsQuestionnairesCategory.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsQuestionnairesCategory.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -104942,9 +105532,9 @@ var require_insightsQuestionnairesCategory = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsQuestionnairesQuestion.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsQuestionnairesQuestion.js
 var require_insightsQuestionnairesQuestion = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsQuestionnairesQuestion.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsQuestionnairesQuestion.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -105358,9 +105948,9 @@ var require_insightsQuestionnairesQuestion = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsSegments.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsSegments.js
 var require_insightsSegments = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsSegments.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsSegments.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -105565,9 +106155,9 @@ var require_insightsSegments = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsSession.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsSession.js
 var require_insightsSession = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsSession.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsSession.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.InsightsSessionInstance = exports2.InsightsSessionContextImpl = void 0;
@@ -105701,9 +106291,9 @@ var require_insightsSession = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsSettingsAnswerSets.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsSettingsAnswerSets.js
 var require_insightsSettingsAnswerSets = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsSettingsAnswerSets.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsSettingsAnswerSets.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.InsightsSettingsAnswerSetsInstance = void 0;
@@ -105802,9 +106392,9 @@ var require_insightsSettingsAnswerSets = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsSettingsComment.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsSettingsComment.js
 var require_insightsSettingsComment = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsSettingsComment.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsSettingsComment.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.InsightsSettingsCommentInstance = void 0;
@@ -105899,9 +106489,9 @@ var require_insightsSettingsComment = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsUserRoles.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsUserRoles.js
 var require_insightsUserRoles = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsUserRoles.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/insightsUserRoles.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.InsightsUserRolesInstance = exports2.InsightsUserRolesContextImpl = void 0;
@@ -106029,9 +106619,9 @@ var require_insightsUserRoles = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction/interactionChannel/interactionChannelInvite.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction/interactionChannel/interactionChannelInvite.js
 var require_interactionChannelInvite = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction/interactionChannel/interactionChannelInvite.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction/interactionChannel/interactionChannelInvite.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -106244,9 +106834,9 @@ var require_interactionChannelInvite = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction/interactionChannel/interactionChannelParticipant.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction/interactionChannel/interactionChannelParticipant.js
 var require_interactionChannelParticipant = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction/interactionChannel/interactionChannelParticipant.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction/interactionChannel/interactionChannelParticipant.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -106564,9 +107154,9 @@ var require_interactionChannelParticipant = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction/interactionChannel/interactionTransfer.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction/interactionChannel/interactionTransfer.js
 var require_interactionTransfer = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction/interactionChannel/interactionTransfer.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction/interactionChannel/interactionTransfer.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.InteractionTransferInstance = exports2.InteractionTransferContextImpl = void 0;
@@ -106840,9 +107430,9 @@ var require_interactionTransfer = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction/interactionChannel.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction/interactionChannel.js
 var require_interactionChannel = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction/interactionChannel.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction/interactionChannel.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -107185,9 +107775,9 @@ var require_interactionChannel = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction.js
 var require_interaction = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/interaction.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.InteractionInstance = exports2.InteractionContextImpl = void 0;
@@ -107450,9 +108040,9 @@ var require_interaction = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/plugin/pluginVersions.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/plugin/pluginVersions.js
 var require_pluginVersions = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/plugin/pluginVersions.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/plugin/pluginVersions.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -107794,9 +108384,9 @@ var require_pluginVersions = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/plugin.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/plugin.js
 var require_plugin = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/plugin.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/plugin.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -108190,9 +108780,9 @@ var require_plugin = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginArchive.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginArchive.js
 var require_pluginArchive = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginArchive.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginArchive.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.PluginArchiveInstance = exports2.PluginArchiveContextImpl = void 0;
@@ -108338,9 +108928,9 @@ var require_pluginArchive = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginConfiguration/configuredPlugin.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginConfiguration/configuredPlugin.js
 var require_configuredPlugin = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginConfiguration/configuredPlugin.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginConfiguration/configuredPlugin.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -108620,9 +109210,9 @@ var require_configuredPlugin = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginConfiguration.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginConfiguration.js
 var require_pluginConfiguration = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginConfiguration.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginConfiguration.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -108947,9 +109537,9 @@ var require_pluginConfiguration = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginConfigurationArchive.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginConfigurationArchive.js
 var require_pluginConfigurationArchive = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginConfigurationArchive.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginConfigurationArchive.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.PluginConfigurationArchiveInstance = exports2.PluginConfigurationArchiveContextImpl = void 0;
@@ -109091,9 +109681,9 @@ var require_pluginConfigurationArchive = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginRelease.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginRelease.js
 var require_pluginRelease = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginRelease.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginRelease.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -109393,9 +109983,9 @@ var require_pluginRelease = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginVersionArchive.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginVersionArchive.js
 var require_pluginVersionArchive = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginVersionArchive.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/pluginVersionArchive.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.PluginVersionArchiveInstance = exports2.PluginVersionArchiveContextImpl = void 0;
@@ -109549,9 +110139,9 @@ var require_pluginVersionArchive = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/provisioningStatus.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/provisioningStatus.js
 var require_provisioningStatus = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/provisioningStatus.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/provisioningStatus.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ProvisioningStatusInstance = exports2.ProvisioningStatusContextImpl = void 0;
@@ -109673,9 +110263,9 @@ var require_provisioningStatus = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/webChannel.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/webChannel.js
 var require_webChannel = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/webChannel.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v1/webChannel.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -110098,9 +110688,9 @@ var require_webChannel = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/V1.js
 var require_V17 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -110259,9 +110849,9 @@ var require_V17 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v2/flexUser.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v2/flexUser.js
 var require_flexUser = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v2/flexUser.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v2/flexUser.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.FlexUserInstance = exports2.FlexUserContextImpl = void 0;
@@ -110484,9 +111074,9 @@ var require_flexUser = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v2/webChannels.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v2/webChannels.js
 var require_webChannels = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v2/webChannels.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/v2/webChannels.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.WebChannelsInstance = void 0;
@@ -110599,9 +111189,9 @@ var require_webChannels = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/V2.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/V2.js
 var require_V24 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/V2.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/flexApi/V2.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -110634,9 +111224,9 @@ var require_V24 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/FlexApiBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/FlexApiBase.js
 var require_FlexApiBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/FlexApiBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/FlexApiBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -110666,9 +111256,9 @@ var require_FlexApiBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/FlexApi.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/FlexApi.js
 var require_FlexApi = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/FlexApi.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/FlexApi.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -110729,9 +111319,9 @@ var require_FlexApi = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/frontlineApi/v1/user.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/frontlineApi/v1/user.js
 var require_user5 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/frontlineApi/v1/user.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/frontlineApi/v1/user.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.UserInstance = exports2.UserContextImpl = void 0;
@@ -110936,9 +111526,9 @@ var require_user5 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/frontlineApi/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/frontlineApi/V1.js
 var require_V18 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/frontlineApi/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/frontlineApi/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -110965,9 +111555,9 @@ var require_V18 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/FrontlineApiBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/FrontlineApiBase.js
 var require_FrontlineApiBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/FrontlineApiBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/FrontlineApiBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -110992,9 +111582,9 @@ var require_FrontlineApiBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/FrontlineApi.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/FrontlineApi.js
 var require_FrontlineApi = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/FrontlineApi.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/FrontlineApi.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -111013,9 +111603,9 @@ var require_FrontlineApi = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/v1/authorize.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/v1/authorize.js
 var require_authorize = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/v1/authorize.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/v1/authorize.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.AuthorizeInstance = void 0;
@@ -111121,9 +111711,9 @@ var require_authorize = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/v1/token.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/v1/token.js
 var require_token2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/v1/token.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/v1/token.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.TokenInstance = void 0;
@@ -111254,9 +111844,9 @@ var require_token2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/V1.js
 var require_V19 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -111289,9 +111879,9 @@ var require_V19 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/PreviewIamBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/PreviewIamBase.js
 var require_PreviewIamBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/PreviewIamBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/PreviewIamBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -111316,9 +111906,9 @@ var require_PreviewIamBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/versionless/organization/account.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/versionless/organization/account.js
 var require_account2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/versionless/organization/account.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/versionless/organization/account.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -111566,9 +112156,9 @@ var require_account2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/versionless/organization/roleAssignment.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/versionless/organization/roleAssignment.js
 var require_roleAssignment = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/versionless/organization/roleAssignment.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/versionless/organization/roleAssignment.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -111887,9 +112477,9 @@ var require_roleAssignment = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/versionless/organization/user.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/versionless/organization/user.js
 var require_user6 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/versionless/organization/user.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/versionless/organization/user.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -112409,9 +112999,9 @@ var require_user6 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/versionless/organization.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/versionless/organization.js
 var require_organization = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/versionless/organization.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/versionless/organization.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.OrganizationContextImpl = void 0;
@@ -112476,9 +113066,9 @@ var require_organization = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/Versionless.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/Versionless.js
 var require_Versionless = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/Versionless.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/previewIam/Versionless.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -112505,9 +113095,9 @@ var require_Versionless = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/PreviewIam.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/PreviewIam.js
 var require_PreviewIam = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/PreviewIam.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/PreviewIam.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -112539,9 +113129,9 @@ var require_PreviewIam = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/apiKey.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/apiKey.js
 var require_apiKey = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/apiKey.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/apiKey.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ApiKeyInstance = exports2.ApiKeyContextImpl = void 0;
@@ -112776,9 +113366,9 @@ var require_apiKey = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/getApiKeys.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/getApiKeys.js
 var require_getApiKeys = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/getApiKeys.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/getApiKeys.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -112939,9 +113529,9 @@ var require_getApiKeys = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/newApiKey.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/newApiKey.js
 var require_newApiKey = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/newApiKey.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/newApiKey.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.NewApiKeyInstance = void 0;
@@ -113054,9 +113644,9 @@ var require_newApiKey = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/oAuthApp.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/oAuthApp.js
 var require_oAuthApp = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/oAuthApp.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/oAuthApp.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.OAuthAppInstance = exports2.OAuthAppContextImpl = exports2.IamV1OrganizationVendoroauthappPolicy = exports2.IamV1OrganizationVendorOauthAppUpdateRequestPolicy = exports2.IamV1AccountVendorOauthAppUpdateRequest = exports2.IamV1AccountVendorOauthAppCreateRequest = void 0;
@@ -113334,9 +113924,9 @@ var require_oAuthApp = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/rolePermission.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/rolePermission.js
 var require_rolePermission = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/rolePermission.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/rolePermission.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -113501,9 +114091,9 @@ var require_rolePermission = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/token.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/token.js
 var require_token3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/token.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/iam/v1/token.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.TokenInstance = void 0;
@@ -113634,9 +114224,9 @@ var require_token3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/iam/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/iam/V1.js
 var require_V110 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/iam/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/iam/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -113692,9 +114282,9 @@ var require_V110 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/IamBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/IamBase.js
 var require_IamBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/IamBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/IamBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -113719,9 +114309,9 @@ var require_IamBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Iam.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Iam.js
 var require_Iam = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Iam.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Iam.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -113733,9 +114323,9 @@ var require_Iam = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call/annotation.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call/annotation.js
 var require_annotation = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call/annotation.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call/annotation.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.AnnotationInstance = exports2.AnnotationContextImpl = void 0;
@@ -113961,9 +114551,9 @@ var require_annotation = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call/callSummary.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call/callSummary.js
 var require_callSummary = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call/callSummary.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call/callSummary.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.CallSummaryInstance = exports2.CallSummaryContextImpl = exports2.CallSummaryCrelayWordStats = exports2.CallSummaryCrelayTokenStats = exports2.CallSummaryCrelayRateStats = exports2.CallSummaryCrelayInterruptions = exports2.CallSummaryAgentSessionSummary = void 0;
@@ -114187,9 +114777,9 @@ var require_callSummary = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call/event.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call/event.js
 var require_event2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call/event.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call/event.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -114441,9 +115031,9 @@ var require_event2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call/metric.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call/metric.js
 var require_metric = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call/metric.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call/metric.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -114622,9 +115212,9 @@ var require_metric = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call.js
 var require_call2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/call.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.CallInstance = exports2.CallContextImpl = void 0;
@@ -114796,9 +115386,9 @@ var require_call2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/callSummaries.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/callSummaries.js
 var require_callSummaries = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/callSummaries.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/callSummaries.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -115184,9 +115774,9 @@ var require_callSummaries = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/conference/conferenceParticipant.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/conference/conferenceParticipant.js
 var require_conferenceParticipant = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/conference/conferenceParticipant.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/conference/conferenceParticipant.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -115500,9 +116090,9 @@ var require_conferenceParticipant = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/conference.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/conference.js
 var require_conference2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/conference.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/conference.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -115828,9 +116418,9 @@ var require_conference2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/room/participant.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/room/participant.js
 var require_participant5 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/room/participant.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/room/participant.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -116102,9 +116692,9 @@ var require_participant5 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/room.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/room.js
 var require_room = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/room.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/room.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -116416,9 +117006,9 @@ var require_room = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/setting.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/setting.js
 var require_setting = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/setting.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v1/setting.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.SettingInstance = exports2.SettingContextImpl = void 0;
@@ -116615,9 +117205,9 @@ var require_setting = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/V1.js
 var require_V111 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -116668,9 +117258,9 @@ var require_V111 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/inbound.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/inbound.js
 var require_inbound = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/inbound.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/inbound.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -116843,9 +117433,9 @@ var require_inbound = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/inboundReport.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/inboundReport.js
 var require_inboundReport = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/inboundReport.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/inboundReport.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.InboundReportInstance = exports2.ReportMetadata = exports2.ReportFilter = exports2.PhoneNumberReportFilter = exports2.InsightsV2CreatePhoneNumbersReportRequestTimeRange = exports2.InsightsV2CreatePhoneNumbersReportRequest = void 0;
@@ -116985,9 +117575,9 @@ var require_inboundReport = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/outbound.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/outbound.js
 var require_outbound = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/outbound.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/outbound.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -117198,9 +117788,9 @@ var require_outbound = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/outboundReport.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/outboundReport.js
 var require_outboundReport = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/outboundReport.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/outboundReport.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.OutboundReportInstance = exports2.ReportMetadata = exports2.ReportFilter = exports2.PhoneNumberReportFilter = exports2.InsightsV2CreatePhoneNumbersReportRequestTimeRange = exports2.InsightsV2CreatePhoneNumbersReportRequest = void 0;
@@ -117340,9 +117930,9 @@ var require_outboundReport = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/report.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/report.js
 var require_report = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/report.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v2/report.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ReportInstance = exports2.ReportContextImpl = exports2.VoiceIntegrityCallsPerBundle = exports2.VoiceIntegrity = exports2.StirShakenPercentage = exports2.StirShakenCallCount = exports2.StirShakenAnswerRate = exports2.StirShaken = exports2.ReportMetadata = exports2.ReportFilter = exports2.InsightsV2CreateAccountReportRequestTimeRange = exports2.InsightsV2CreateAccountReportRequest = exports2.CountyCarrierValueCarriers = exports2.CountyCarrierValue = exports2.BrandedUseCaseDetail = exports2.BrandedCalling = exports2.AccountReportNetworkIssuesTwilioGateway = exports2.AccountReportNetworkIssuesSdk = exports2.AccountReportNetworkIssues = exports2.AccountReportKYTOutboundCarrierCalling = exports2.AccountReportKYT = exports2.AccountReportCallType = exports2.AccountReportCallState = exports2.AccountReportCallDirection = exports2.AccountReportAnsweringMachineDetection = exports2.AccountReport = void 0;
@@ -117743,9 +118333,9 @@ var require_report = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/V2.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/V2.js
 var require_V25 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/V2.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/V2.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -117794,9 +118384,9 @@ var require_V25 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/customFieldMapping.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/customFieldMapping.js
 var require_customFieldMapping = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/customFieldMapping.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/customFieldMapping.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -118179,9 +118769,9 @@ var require_customFieldMapping = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/customFieldMappingsCapacity.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/customFieldMappingsCapacity.js
 var require_customFieldMappingsCapacity = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/customFieldMappingsCapacity.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/customFieldMappingsCapacity.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.CustomFieldMappingsCapacityInstance = exports2.CategoryCapacity = void 0;
@@ -118260,9 +118850,9 @@ var require_customFieldMappingsCapacity = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/metadata.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/metadata.js
 var require_metadata = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/metadata.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/metadata.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.MetadataInstance = exports2.InsightsMetadataResponseCubesMeasures = exports2.InsightsMetadataResponseCubesDimensions = exports2.InsightsMetadataResponseCubes = void 0;
@@ -118362,9 +118952,9 @@ var require_metadata = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/query.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/query.js
 var require_query = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/query.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/query.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.QueryInstance = exports2.QueryDefinitionOrderBy = exports2.QueryDefinitionFiltersExpressions = exports2.QueryDefinitionFilters = exports2.QueryDefinition = exports2.PaginationMeta = exports2.InsightsQueryRequestProperties = exports2.InsightsQueryRequest = void 0;
@@ -118561,9 +119151,9 @@ var require_query = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/queryJob.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/queryJob.js
 var require_queryJob = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/queryJob.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/v3/queryJob.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -118961,9 +119551,9 @@ var require_queryJob = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/V3.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/V3.js
 var require_V32 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/insights/V3.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/insights/V3.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -119014,9 +119604,9 @@ var require_V32 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/InsightsBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/InsightsBase.js
 var require_InsightsBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/InsightsBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/InsightsBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -119051,9 +119641,9 @@ var require_InsightsBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Insights.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Insights.js
 var require_Insights = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Insights.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Insights.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -119100,9 +119690,9 @@ var require_Insights = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/customOperator.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/customOperator.js
 var require_customOperator = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/customOperator.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/customOperator.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -119535,9 +120125,9 @@ var require_customOperator = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/operator.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/operator.js
 var require_operator = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/operator.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/operator.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -119798,9 +120388,9 @@ var require_operator = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/operatorAttachment.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/operatorAttachment.js
 var require_operatorAttachment = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/operatorAttachment.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/operatorAttachment.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.OperatorAttachmentInstance = exports2.OperatorAttachmentContextImpl = void 0;
@@ -119976,9 +120566,9 @@ var require_operatorAttachment = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/operatorAttachments.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/operatorAttachments.js
 var require_operatorAttachments = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/operatorAttachments.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/operatorAttachments.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.OperatorAttachmentsInstance = exports2.OperatorAttachmentsContextImpl = void 0;
@@ -120106,9 +120696,9 @@ var require_operatorAttachments = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/operatorType.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/operatorType.js
 var require_operatorType = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/operatorType.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/operatorType.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -120369,9 +120959,9 @@ var require_operatorType = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/prebuiltOperator.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/prebuiltOperator.js
 var require_prebuiltOperator = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/prebuiltOperator.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/prebuiltOperator.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -120632,9 +121222,9 @@ var require_prebuiltOperator = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/service.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/service.js
 var require_service4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/service.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/service.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -121115,9 +121705,9 @@ var require_service4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/encryptedOperatorResults.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/encryptedOperatorResults.js
 var require_encryptedOperatorResults = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/encryptedOperatorResults.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/encryptedOperatorResults.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.EncryptedOperatorResultsInstance = exports2.EncryptedOperatorResultsContextImpl = void 0;
@@ -121254,9 +121844,9 @@ var require_encryptedOperatorResults = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/encryptedSentences.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/encryptedSentences.js
 var require_encryptedSentences = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/encryptedSentences.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/encryptedSentences.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.EncryptedSentencesInstance = exports2.EncryptedSentencesContextImpl = void 0;
@@ -121393,9 +121983,9 @@ var require_encryptedSentences = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/media.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/media.js
 var require_media2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/media.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/media.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.MediaInstance = exports2.MediaContextImpl = void 0;
@@ -121536,9 +122126,9 @@ var require_media2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/operatorResult.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/operatorResult.js
 var require_operatorResult = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/operatorResult.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/operatorResult.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -121818,9 +122408,9 @@ var require_operatorResult = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/sentence.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/sentence.js
 var require_sentence = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/sentence.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript/sentence.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -121997,9 +122587,9 @@ var require_sentence = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript.js
 var require_transcript = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v2/transcript.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -122452,9 +123042,9 @@ var require_transcript = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/V2.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/V2.js
 var require_V26 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/V2.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/V2.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -122523,9 +123113,9 @@ var require_V26 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/configuration.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/configuration.js
 var require_configuration5 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/configuration.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/configuration.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -123002,9 +123592,9 @@ var require_configuration5 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/conversation.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/conversation.js
 var require_conversation4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/conversation.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/conversation.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -123314,9 +123904,9 @@ var require_conversation4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/operator.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/operator.js
 var require_operator2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/operator.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/operator.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -123757,9 +124347,9 @@ var require_operator2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/operatorResult.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/operatorResult.js
 var require_operatorResult2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/operatorResult.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/operatorResult.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -124167,9 +124757,9 @@ var require_operatorResult2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/ruleExecution.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/ruleExecution.js
 var require_ruleExecution = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/ruleExecution.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/ruleExecution.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.RuleOverride = exports2.OperatorOverride = exports2.CreateRuleExecutionRequest = void 0;
@@ -124259,9 +124849,9 @@ var require_ruleExecution = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/version.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/version.js
 var require_version = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/version.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/v3/version.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -124562,9 +125152,9 @@ var require_version = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/V3.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/V3.js
 var require_V33 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/V3.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/intelligence/V3.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -124624,9 +125214,9 @@ var require_V33 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/IntelligenceBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/IntelligenceBase.js
 var require_IntelligenceBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/IntelligenceBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/IntelligenceBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -124656,9 +125246,9 @@ var require_IntelligenceBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Intelligence.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Intelligence.js
 var require_Intelligence = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Intelligence.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Intelligence.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -124670,9 +125260,9 @@ var require_Intelligence = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/credential.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/credential.js
 var require_credential6 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/credential.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/credential.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -125107,9 +125697,9 @@ var require_credential6 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/channel/invite.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/channel/invite.js
 var require_invite3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/channel/invite.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/channel/invite.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -125467,9 +126057,9 @@ var require_invite3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/channel/member.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/channel/member.js
 var require_member4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/channel/member.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/channel/member.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -125890,9 +126480,9 @@ var require_member4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/channel/message.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/channel/message.js
 var require_message6 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/channel/message.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/channel/message.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -126321,9 +126911,9 @@ var require_message6 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/channel.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/channel.js
 var require_channel5 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/channel.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/channel.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -126791,9 +127381,9 @@ var require_channel5 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/role.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/role.js
 var require_role5 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/role.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/role.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -127206,9 +127796,9 @@ var require_role5 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/user/userChannel.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/user/userChannel.js
 var require_userChannel3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/user/userChannel.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/user/userChannel.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -127380,9 +127970,9 @@ var require_userChannel3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/user.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/user.js
 var require_user7 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/user.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service/user.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -127822,9 +128412,9 @@ var require_user7 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service.js
 var require_service5 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v1/service.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -128486,9 +129076,9 @@ var require_service5 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/V1.js
 var require_V112 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -128521,9 +129111,9 @@ var require_V112 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/credential.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/credential.js
 var require_credential7 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/credential.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/credential.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -128958,9 +129548,9 @@ var require_credential7 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/binding.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/binding.js
 var require_binding3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/binding.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/binding.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -129269,9 +129859,9 @@ var require_binding3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel/invite.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel/invite.js
 var require_invite4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel/invite.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel/invite.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -129629,9 +130219,9 @@ var require_invite4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel/member.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel/member.js
 var require_member5 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel/member.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel/member.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -130108,9 +130698,9 @@ var require_member5 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel/message.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel/message.js
 var require_message7 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel/message.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel/message.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -130597,9 +131187,9 @@ var require_message7 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel/webhook.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel/webhook.js
 var require_webhook6 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel/webhook.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel/webhook.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -131048,9 +131638,9 @@ var require_webhook6 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel.js
 var require_channel6 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/channel.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -131571,9 +132161,9 @@ var require_channel6 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/role.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/role.js
 var require_role6 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/role.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/role.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -131986,9 +132576,9 @@ var require_role6 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/user/userBinding.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/user/userBinding.js
 var require_userBinding2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/user/userBinding.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/user/userBinding.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -132299,9 +132889,9 @@ var require_userBinding2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/user/userChannel.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/user/userChannel.js
 var require_userChannel4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/user/userChannel.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/user/userChannel.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -132675,9 +133265,9 @@ var require_userChannel4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/user.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/user.js
 var require_user8 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/user.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service/user.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -133136,9 +133726,9 @@ var require_user8 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service.js
 var require_service6 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/v2/service.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -133723,9 +134313,9 @@ var require_service6 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/V2.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/V2.js
 var require_V27 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/V2.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ipMessaging/V2.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -133758,9 +134348,9 @@ var require_V27 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/IpMessagingBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/IpMessagingBase.js
 var require_IpMessagingBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/IpMessagingBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/IpMessagingBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -133790,9 +134380,9 @@ var require_IpMessagingBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/IpMessaging.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/IpMessaging.js
 var require_IpMessaging = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/IpMessaging.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/IpMessaging.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -133818,9 +134408,9 @@ var require_IpMessaging = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v1/knowledge/chunk.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v1/knowledge/chunk.js
 var require_chunk = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v1/knowledge/chunk.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v1/knowledge/chunk.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -133983,9 +134573,9 @@ var require_chunk = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v1/knowledge/knowledgeStatus.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v1/knowledge/knowledgeStatus.js
 var require_knowledgeStatus = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v1/knowledge/knowledgeStatus.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v1/knowledge/knowledgeStatus.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.KnowledgeStatusInstance = exports2.KnowledgeStatusContextImpl = void 0;
@@ -134118,9 +134708,9 @@ var require_knowledgeStatus = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v1/knowledge.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v1/knowledge.js
 var require_knowledge = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v1/knowledge.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v1/knowledge.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -134575,9 +135165,9 @@ var require_knowledge = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/V1.js
 var require_V113 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -134604,9 +135194,9 @@ var require_V113 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/chunk.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/chunk.js
 var require_chunk2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/chunk.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/chunk.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -134773,15 +135363,15 @@ var require_chunk2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/knowledge.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/knowledge.js
 var require_knowledge2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/knowledge.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/knowledge.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
     };
     Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.KnowledgePage = exports2.KnowledgeInstance = exports2.KnowledgeContextImpl = exports2.KnowledgeSourceTypes = exports2.KnowledgeErrorInstance = exports2.KnowledgeErrorGroup = exports2.KnowledgeCore = void 0;
+    exports2.KnowledgePage = exports2.KnowledgeInstance = exports2.KnowledgeContextImpl = exports2.WebUrlFilters = exports2.KnowledgeSourceTypes = exports2.KnowledgeErrorInstance = exports2.KnowledgeErrorGroup = exports2.KnowledgeCore = void 0;
     exports2.KnowledgeListInstance = KnowledgeListInstance;
     var util_1 = require("util");
     var TokenPage_1 = __importDefault(require_TokenPage());
@@ -134820,6 +135410,7 @@ var require_knowledge2 = __commonJS({
         this.crawlDepth = payload["crawlDepth"];
         this.crawlPeriod = payload["crawlPeriod"];
         this.errors = payload["errors"];
+        this.urlFilters = payload["urlFilters"];
         this.fileName = payload["fileName"];
         this.fileSize = payload["fileSize"];
         this.mimeType = payload["mimeType"];
@@ -134828,6 +135419,13 @@ var require_knowledge2 = __commonJS({
       }
     };
     exports2.KnowledgeSourceTypes = KnowledgeSourceTypes;
+    var WebUrlFilters = class {
+      constructor(payload) {
+        this.includePatterns = payload["includePatterns"];
+        this.excludePatterns = payload["excludePatterns"];
+      }
+    };
+    exports2.WebUrlFilters = WebUrlFilters;
     var KnowledgeContextImpl = class {
       constructor(_version, kbId, knowledgeId) {
         this._version = _version;
@@ -135217,9 +135815,9 @@ var require_knowledge2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/knowledgeBasis.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/knowledgeBasis.js
 var require_knowledgeBasis = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/knowledgeBasis.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/knowledgeBasis.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -135630,9 +136228,9 @@ var require_knowledgeBasis = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/operation.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/operation.js
 var require_operation2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/operation.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/operation.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.OperationInstance = exports2.OperationContextImpl = exports2.OperationStatusError = exports2.OperationResultResourceId = void 0;
@@ -135787,9 +136385,9 @@ var require_operation2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/search.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/search.js
 var require_search = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/search.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/v2/search.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.SearchInstance = exports2.KnowledgeSearch = exports2.KnowledgeChunkResult = void 0;
@@ -135910,9 +136508,9 @@ var require_search = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/V2.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/V2.js
 var require_V28 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/V2.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/knowledge/V2.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -135964,9 +136562,9 @@ var require_V28 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/KnowledgeBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/KnowledgeBase.js
 var require_KnowledgeBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/KnowledgeBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/KnowledgeBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -135996,9 +136594,9 @@ var require_KnowledgeBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Knowledge.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Knowledge.js
 var require_Knowledge = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Knowledge.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Knowledge.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -136010,9 +136608,9 @@ var require_Knowledge = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v1/phoneNumber.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v1/phoneNumber.js
 var require_phoneNumber = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v1/phoneNumber.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v1/phoneNumber.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.PhoneNumberInstance = exports2.PhoneNumberContextImpl = void 0;
@@ -136172,9 +136770,9 @@ var require_phoneNumber = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/lookups/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/V1.js
 var require_V114 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/lookups/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -136201,9 +136799,9 @@ var require_V114 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/bucket.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/bucket.js
 var require_bucket = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/bucket.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/bucket.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.BucketInstance = exports2.BucketContextImpl = exports2.RateLimitRequest = void 0;
@@ -136457,9 +137055,511 @@ var require_bucket = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/lookupOverride.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/job/stop.js
+var require_stop = __commonJS({
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/job/stop.js"(exports2) {
+    "use strict";
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.StopInstance = exports2.StopContextImpl = exports2.JobThresholds = exports2.JobResult = void 0;
+    exports2.StopListInstance = StopListInstance;
+    var util_1 = require("util");
+    var deserialize = require_deserialize();
+    var serialize = require_serialize();
+    var utility_1 = require_utility();
+    var JobResult = class {
+      constructor(payload) {
+        this.fileUrl = payload["file_url"];
+        this.totalCount = payload["total_count"];
+        this.processedCount = payload["processed_count"];
+        this.successCount = payload["success_count"];
+        this.errorCount = payload["error_count"];
+        this.details = payload["details"];
+        this.errorFileUrl = payload["error_file_url"];
+        this.expiresAt = payload["expires_at"];
+      }
+    };
+    exports2.JobResult = JobResult;
+    var JobThresholds = class {
+      constructor(payload) {
+        this.error = payload["error"];
+      }
+    };
+    exports2.JobThresholds = JobThresholds;
+    var StopContextImpl = class {
+      constructor(_version, jobSid) {
+        this._version = _version;
+        if (!(0, utility_1.isValidPathParam)(jobSid)) {
+          throw new Error("Parameter 'jobSid' is not valid.");
+        }
+        this._solution = { jobSid };
+        this._uri = `/Jobs/${jobSid}/stop`;
+      }
+      patch(callback) {
+        const headers = {};
+        headers["Accept"] = "application/json";
+        const instance = this;
+        let operationVersion = instance._version, operationPromise = operationVersion.patch({
+          uri: instance._uri,
+          method: "patch",
+          headers
+        });
+        operationPromise = operationPromise.then((payload) => new StopInstance(operationVersion, payload, instance._solution.jobSid));
+        operationPromise = instance._version.setPromiseCallback(operationPromise, callback);
+        return operationPromise;
+      }
+      patchWithHttpInfo(callback) {
+        const headers = {};
+        headers["Accept"] = "application/json";
+        const instance = this;
+        let operationVersion = instance._version;
+        let operationPromise = operationVersion.patchWithResponseInfo({
+          uri: instance._uri,
+          method: "patch",
+          headers
+        }).then((response) => ({
+          ...response,
+          body: new StopInstance(operationVersion, response.body, instance._solution.jobSid)
+        }));
+        operationPromise = instance._version.setPromiseCallback(operationPromise, callback);
+        return operationPromise;
+      }
+      /**
+       * Provide a user-friendly representation
+       *
+       * @returns Object
+       */
+      toJSON() {
+        return this._solution;
+      }
+      [util_1.inspect.custom](_depth, options) {
+        return (0, util_1.inspect)(this.toJSON(), options);
+      }
+    };
+    exports2.StopContextImpl = StopContextImpl;
+    var StopInstance = class {
+      constructor(_version, payload, jobSid) {
+        this._version = _version;
+        this.jobSid = payload.job_sid;
+        this.friendlyName = payload.friendly_name;
+        this.description = payload.description;
+        this.status = payload.status;
+        this.thresholds = payload.thresholds !== null && payload.thresholds !== void 0 ? new JobThresholds(payload.thresholds) : null;
+        this.createdAt = deserialize.iso8601DateTime(payload.created_at);
+        this.completedAt = deserialize.iso8601DateTime(payload.completed_at);
+        this.result = payload.result !== null && payload.result !== void 0 ? new JobResult(payload.result) : null;
+        this.twilioErrorCode = deserialize.integer(payload.twilio_error_code);
+        this._solution = { jobSid };
+      }
+      get _proxy() {
+        this._context = this._context || new StopContextImpl(this._version, this._solution.jobSid);
+        return this._context;
+      }
+      /**
+       * Patch a StopInstance
+       *
+       * @param callback - Callback to handle processed record
+       *
+       * @returns Resolves to processed StopInstance
+       */
+      patch(callback) {
+        return this._proxy.patch(callback);
+      }
+      /**
+       * Patch a StopInstance and return HTTP info
+       *
+       * @param callback - Callback to handle processed record
+       *
+       * @returns Resolves to processed StopInstance with HTTP metadata
+       */
+      patchWithHttpInfo(callback) {
+        return this._proxy.patchWithHttpInfo(callback);
+      }
+      /**
+       * Provide a user-friendly representation
+       *
+       * @returns Object
+       */
+      toJSON() {
+        return {
+          jobSid: this.jobSid,
+          friendlyName: this.friendlyName,
+          description: this.description,
+          status: this.status,
+          thresholds: this.thresholds,
+          createdAt: this.createdAt,
+          completedAt: this.completedAt,
+          result: this.result,
+          twilioErrorCode: this.twilioErrorCode
+        };
+      }
+      [util_1.inspect.custom](_depth, options) {
+        return (0, util_1.inspect)(this.toJSON(), options);
+      }
+    };
+    exports2.StopInstance = StopInstance;
+    function StopListInstance(version, jobSid) {
+      if (!(0, utility_1.isValidPathParam)(jobSid)) {
+        throw new Error("Parameter 'jobSid' is not valid.");
+      }
+      const instance = (() => instance.get());
+      instance.get = function get() {
+        return new StopContextImpl(version, jobSid);
+      };
+      instance._version = version;
+      instance._solution = { jobSid };
+      instance._uri = ``;
+      instance.toJSON = function toJSON() {
+        return instance._solution;
+      };
+      instance[util_1.inspect.custom] = function inspectImpl(_depth, options) {
+        return (0, util_1.inspect)(instance.toJSON(), options);
+      };
+      return instance;
+    }
+  }
+});
+
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/job.js
+var require_job2 = __commonJS({
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/job.js"(exports2) {
+    "use strict";
+    var __importDefault = exports2 && exports2.__importDefault || function(mod) {
+      return mod && mod.__esModule ? mod : { "default": mod };
+    };
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.JobPage = exports2.JobInstance = exports2.JobContextImpl = exports2.LookupJobRequest = exports2.JobThresholds = exports2.JobResult = void 0;
+    exports2.JobListInstance = JobListInstance;
+    var util_1 = require("util");
+    var Page_1 = __importDefault(require_Page());
+    var deserialize = require_deserialize();
+    var serialize = require_serialize();
+    var utility_1 = require_utility();
+    var stop_1 = require_stop();
+    var JobResult = class {
+      constructor(payload) {
+        this.fileUrl = payload["file_url"];
+        this.totalCount = payload["total_count"];
+        this.processedCount = payload["processed_count"];
+        this.successCount = payload["success_count"];
+        this.errorCount = payload["error_count"];
+        this.details = payload["details"];
+        this.errorFileUrl = payload["error_file_url"];
+        this.expiresAt = payload["expires_at"];
+      }
+    };
+    exports2.JobResult = JobResult;
+    var JobThresholds = class {
+      constructor(payload) {
+        this.error = payload["error"];
+      }
+    };
+    exports2.JobThresholds = JobThresholds;
+    var LookupJobRequest = class {
+      constructor(payload) {
+        this.friendlyName = payload["friendly_name"];
+        this.description = payload["description"];
+        this.thresholds = payload["thresholds"];
+      }
+    };
+    exports2.LookupJobRequest = LookupJobRequest;
+    var JobContextImpl = class {
+      constructor(_version, jobSid) {
+        this._version = _version;
+        if (!(0, utility_1.isValidPathParam)(jobSid)) {
+          throw new Error("Parameter 'jobSid' is not valid.");
+        }
+        this._solution = { jobSid };
+        this._uri = `/Jobs/${jobSid}`;
+      }
+      get stop() {
+        this._stop = this._stop || (0, stop_1.StopListInstance)(this._version, this._solution.jobSid);
+        return this._stop;
+      }
+      fetch(callback) {
+        const headers = {};
+        headers["Accept"] = "application/json";
+        const instance = this;
+        let operationVersion = instance._version, operationPromise = operationVersion.fetch({
+          uri: instance._uri,
+          method: "get",
+          headers
+        });
+        operationPromise = operationPromise.then((payload) => new JobInstance(operationVersion, payload, instance._solution.jobSid));
+        operationPromise = instance._version.setPromiseCallback(operationPromise, callback);
+        return operationPromise;
+      }
+      fetchWithHttpInfo(callback) {
+        const headers = {};
+        headers["Accept"] = "application/json";
+        const instance = this;
+        let operationVersion = instance._version;
+        let operationPromise = operationVersion.fetchWithResponseInfo({
+          uri: instance._uri,
+          method: "get",
+          headers
+        }).then((response) => ({
+          ...response,
+          body: new JobInstance(operationVersion, response.body, instance._solution.jobSid)
+        }));
+        operationPromise = instance._version.setPromiseCallback(operationPromise, callback);
+        return operationPromise;
+      }
+      /**
+       * Provide a user-friendly representation
+       *
+       * @returns Object
+       */
+      toJSON() {
+        return this._solution;
+      }
+      [util_1.inspect.custom](_depth, options) {
+        return (0, util_1.inspect)(this.toJSON(), options);
+      }
+    };
+    exports2.JobContextImpl = JobContextImpl;
+    var JobInstance = class {
+      constructor(_version, payload, jobSid) {
+        this._version = _version;
+        this.jobSid = payload.job_sid;
+        this.friendlyName = payload.friendly_name;
+        this.description = payload.description;
+        this.status = payload.status;
+        this.thresholds = payload.thresholds !== null && payload.thresholds !== void 0 ? new JobThresholds(payload.thresholds) : null;
+        this.createdAt = deserialize.iso8601DateTime(payload.created_at);
+        this.completedAt = deserialize.iso8601DateTime(payload.completed_at);
+        this.result = payload.result !== null && payload.result !== void 0 ? new JobResult(payload.result) : null;
+        this.twilioErrorCode = deserialize.integer(payload.twilio_error_code);
+        this._solution = { jobSid: jobSid || this.jobSid };
+      }
+      get _proxy() {
+        this._context = this._context || new JobContextImpl(this._version, this._solution.jobSid);
+        return this._context;
+      }
+      /**
+       * Fetch a JobInstance
+       *
+       * @param callback - Callback to handle processed record
+       *
+       * @returns Resolves to processed JobInstance
+       */
+      fetch(callback) {
+        return this._proxy.fetch(callback);
+      }
+      /**
+       * Fetch a JobInstance and return HTTP info
+       *
+       * @param callback - Callback to handle processed record
+       *
+       * @returns Resolves to processed JobInstance with HTTP metadata
+       */
+      fetchWithHttpInfo(callback) {
+        return this._proxy.fetchWithHttpInfo(callback);
+      }
+      /**
+       * Access the stop.
+       */
+      stop() {
+        return this._proxy.stop;
+      }
+      /**
+       * Provide a user-friendly representation
+       *
+       * @returns Object
+       */
+      toJSON() {
+        return {
+          jobSid: this.jobSid,
+          friendlyName: this.friendlyName,
+          description: this.description,
+          status: this.status,
+          thresholds: this.thresholds,
+          createdAt: this.createdAt,
+          completedAt: this.completedAt,
+          result: this.result,
+          twilioErrorCode: this.twilioErrorCode
+        };
+      }
+      [util_1.inspect.custom](_depth, options) {
+        return (0, util_1.inspect)(this.toJSON(), options);
+      }
+    };
+    exports2.JobInstance = JobInstance;
+    function JobListInstance(version) {
+      const instance = ((jobSid) => instance.get(jobSid));
+      instance.get = function get(jobSid) {
+        return new JobContextImpl(version, jobSid);
+      };
+      instance._version = version;
+      instance._solution = {};
+      instance._uri = `/Jobs`;
+      instance.create = function create(params, headers, callback) {
+        if (params instanceof Function) {
+          callback = params;
+          params = {};
+        } else {
+          params = params || {};
+        }
+        let data = {};
+        data = params;
+        if (headers === null || headers === void 0) {
+          headers = {};
+        }
+        headers["Content-Type"] = "application/json";
+        headers["Accept"] = "application/json";
+        let operationVersion = version, operationPromise = operationVersion.create({
+          uri: instance._uri,
+          method: "post",
+          data,
+          headers
+        });
+        operationPromise = operationPromise.then((payload) => new JobInstance(operationVersion, payload));
+        operationPromise = instance._version.setPromiseCallback(operationPromise, callback);
+        return operationPromise;
+      };
+      instance.createWithHttpInfo = function createWithHttpInfo(params, headers, callback) {
+        if (params instanceof Function) {
+          callback = params;
+          params = {};
+        } else {
+          params = params || {};
+        }
+        let data = {};
+        data = params;
+        if (headers === null || headers === void 0) {
+          headers = {};
+        }
+        headers["Content-Type"] = "application/json";
+        headers["Accept"] = "application/json";
+        let operationVersion = version;
+        let operationPromise = operationVersion.createWithResponseInfo({
+          uri: instance._uri,
+          method: "post",
+          data,
+          headers
+        }).then((response) => ({
+          ...response,
+          body: new JobInstance(operationVersion, response.body)
+        }));
+        operationPromise = instance._version.setPromiseCallback(operationPromise, callback);
+        return operationPromise;
+      };
+      instance.page = function page(params, callback) {
+        if (params instanceof Function) {
+          callback = params;
+          params = {};
+        } else {
+          params = params || {};
+        }
+        let data = {};
+        if (params["pageSize"] !== void 0)
+          data["PageSize"] = params["pageSize"];
+        if (params.pageNumber !== void 0)
+          data["Page"] = params.pageNumber;
+        if (params.pageToken !== void 0)
+          data["PageToken"] = params.pageToken;
+        const headers = {};
+        headers["Accept"] = "application/json";
+        let operationVersion = version, operationPromise = operationVersion.page({
+          uri: instance._uri,
+          method: "get",
+          params: data,
+          headers
+        });
+        operationPromise = operationPromise.then((payload) => new JobPage(operationVersion, payload, instance._solution));
+        operationPromise = instance._version.setPromiseCallback(operationPromise, callback);
+        return operationPromise;
+      };
+      instance.each = instance._version.each;
+      instance.list = instance._version.list;
+      instance.getPage = function getPage(targetUrl, callback) {
+        const operationPromise = instance._version._domain.twilio.request({
+          method: "get",
+          uri: targetUrl
+        });
+        let pagePromise = operationPromise.then((payload) => new JobPage(instance._version, payload, instance._solution));
+        pagePromise = instance._version.setPromiseCallback(pagePromise, callback);
+        return pagePromise;
+      };
+      instance.pageWithHttpInfo = function pageWithHttpInfo(params, callback) {
+        if (params instanceof Function) {
+          callback = params;
+          params = {};
+        } else {
+          params = params || {};
+        }
+        let data = {};
+        if (params["pageSize"] !== void 0)
+          data["PageSize"] = params["pageSize"];
+        if (params.pageNumber !== void 0)
+          data["Page"] = params.pageNumber;
+        if (params.pageToken !== void 0)
+          data["PageToken"] = params.pageToken;
+        const headers = {};
+        headers["Accept"] = "application/json";
+        let operationVersion = version;
+        let operationPromise = operationVersion.page({ uri: instance._uri, method: "get", params: data, headers }).then((response) => ({
+          statusCode: response.statusCode,
+          headers: response.headers,
+          body: new JobPage(operationVersion, response, instance._solution)
+        }));
+        operationPromise = instance._version.setPromiseCallback(operationPromise, callback);
+        return operationPromise;
+      };
+      instance.each = instance._version.each;
+      instance.eachWithHttpInfo = instance._version.eachWithHttpInfo;
+      instance.list = instance._version.list;
+      instance.listWithHttpInfo = instance._version.listWithHttpInfo;
+      instance.getPageWithHttpInfo = function getPageWithHttpInfo(targetUrl, callback) {
+        const operationPromise = instance._version._domain.twilio.request({
+          method: "get",
+          uri: targetUrl
+        });
+        let pagePromise = operationPromise.then((response) => ({
+          statusCode: response.statusCode,
+          headers: response.headers,
+          body: new JobPage(instance._version, response, instance._solution)
+        }));
+        pagePromise = instance._version.setPromiseCallback(pagePromise, callback);
+        return pagePromise;
+      };
+      instance.toJSON = function toJSON() {
+        return instance._solution;
+      };
+      instance[util_1.inspect.custom] = function inspectImpl(_depth, options) {
+        return (0, util_1.inspect)(instance.toJSON(), options);
+      };
+      return instance;
+    }
+    var JobPage = class extends Page_1.default {
+      /**
+       * Initialize the JobPage
+       *
+       * @param version - Version of the resource
+       * @param response - Response from the API
+       * @param solution - Path solution
+       */
+      constructor(version, response, solution) {
+        super(version, response, solution);
+      }
+      /**
+       * Build an instance of JobInstance
+       *
+       * @param payload - Payload response from the API
+       */
+      getInstance(payload) {
+        return new JobInstance(this._version, payload);
+      }
+      [util_1.inspect.custom](depth, options) {
+        return (0, util_1.inspect)(this.toJSON(), options);
+      }
+    };
+    exports2.JobPage = JobPage;
+  }
+});
+
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/lookupOverride.js
 var require_lookupOverride = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/lookupOverride.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/lookupOverride.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.LookupOverrideInstance = exports2.LookupOverrideContextImpl = exports2.OverridesRequest = void 0;
@@ -136784,9 +137884,9 @@ var require_lookupOverride = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/phoneNumber.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/phoneNumber.js
 var require_phoneNumber2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/phoneNumber.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/phoneNumber.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.PhoneNumberInstance = exports2.PhoneNumberContextImpl = exports2.SmsPumpingRiskInfo = exports2.SimSwapInfo = exports2.ReassignedNumberInfo = exports2.LineTypeIntelligenceInfo = exports2.LineStatusInfo = exports2.LastSimSwapInfo = exports2.IdentityMatchInfo = exports2.CallerNameInfo = exports2.CallForwardingInfo = void 0;
@@ -137090,9 +138190,9 @@ var require_phoneNumber2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/query.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/query.js
 var require_query2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/query.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/query.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.QueryInstance = exports2.SmsPumpingRiskInfo = exports2.SimSwapInfo = exports2.RiskParameters = exports2.ReassignedNumberParameters = exports2.ReassignedNumberInfo = exports2.LookupRequest = exports2.LookupBatchResponse = exports2.LookupBatchRequest = exports2.LineTypeIntelligenceInfo = exports2.LineStatusInfo = exports2.LastSimSwapInfo = exports2.IdentityMatchParameters = exports2.IdentityMatchInfo = exports2.CallerNameInfo = exports2.CallForwardingInfo = void 0;
@@ -137341,9 +138441,9 @@ var require_query2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/rateLimit.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/rateLimit.js
 var require_rateLimit = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/rateLimit.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/v2/rateLimit.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.RateLimitInstance = exports2.RateLimitResponse = void 0;
@@ -137444,9 +138544,9 @@ var require_rateLimit = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/lookups/V2.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/V2.js
 var require_V29 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/lookups/V2.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/lookups/V2.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -137454,6 +138554,7 @@ var require_V29 = __commonJS({
     Object.defineProperty(exports2, "__esModule", { value: true });
     var Version_1 = __importDefault(require_Version());
     var bucket_1 = require_bucket();
+    var job_1 = require_job2();
     var lookupOverride_1 = require_lookupOverride();
     var phoneNumber_1 = require_phoneNumber2();
     var query_1 = require_query2();
@@ -137471,6 +138572,11 @@ var require_V29 = __commonJS({
       get bucket() {
         this._bucket = this._bucket || (0, bucket_1.BucketListInstance)(this);
         return this._bucket;
+      }
+      /** Getter for jobs resource */
+      get jobs() {
+        this._jobs = this._jobs || (0, job_1.JobListInstance)(this);
+        return this._jobs;
       }
       /** Getter for lookupOverrides resource */
       get lookupOverrides() {
@@ -137497,9 +138603,9 @@ var require_V29 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/LookupsBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/LookupsBase.js
 var require_LookupsBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/LookupsBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/LookupsBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -137529,9 +138635,9 @@ var require_LookupsBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Lookups.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Lookups.js
 var require_Lookups = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Lookups.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Lookups.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -137550,9 +138656,9 @@ var require_Lookups = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/availableAddOn/availableAddOnExtension.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/availableAddOn/availableAddOnExtension.js
 var require_availableAddOnExtension = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/availableAddOn/availableAddOnExtension.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/availableAddOn/availableAddOnExtension.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -137799,9 +138905,9 @@ var require_availableAddOnExtension = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/availableAddOn.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/availableAddOn.js
 var require_availableAddOn = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/availableAddOn.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/availableAddOn.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -138055,9 +139161,9 @@ var require_availableAddOn = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/installedAddOn/installedAddOnExtension.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/installedAddOn/installedAddOnExtension.js
 var require_installedAddOnExtension = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/installedAddOn/installedAddOnExtension.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/installedAddOn/installedAddOnExtension.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -138361,9 +139467,9 @@ var require_installedAddOnExtension = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/installedAddOn/installedAddOnUsage.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/installedAddOn/installedAddOnUsage.js
 var require_installedAddOnUsage = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/installedAddOn/installedAddOnUsage.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/installedAddOn/installedAddOnUsage.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.InstalledAddOnUsageInstance = exports2.MarketplaceV1InstalledAddOnInstalledAddOnUsageBillableItems = exports2.MarketplaceV1InstalledAddOnInstalledAddOnUsage = void 0;
@@ -138473,9 +139579,9 @@ var require_installedAddOnUsage = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/installedAddOn.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/installedAddOn.js
 var require_installedAddOn = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/installedAddOn.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/installedAddOn.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -138912,9 +140018,9 @@ var require_installedAddOn = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/moduleData.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/moduleData.js
 var require_moduleData = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/moduleData.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/moduleData.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ModuleDataInstance = void 0;
@@ -139056,9 +140162,9 @@ var require_moduleData = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/moduleDataManagement.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/moduleDataManagement.js
 var require_moduleDataManagement = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/moduleDataManagement.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/moduleDataManagement.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ModuleDataManagementInstance = exports2.ModuleDataManagementContextImpl = void 0;
@@ -139281,9 +140387,9 @@ var require_moduleDataManagement = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/referralConversion.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/referralConversion.js
 var require_referralConversion = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/referralConversion.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/v1/referralConversion.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ReferralConversionInstance = exports2.CreateReferralConversionRequest = void 0;
@@ -139378,9 +140484,9 @@ var require_referralConversion = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/V1.js
 var require_V115 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/marketplace/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -139431,9 +140537,9 @@ var require_V115 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/MarketplaceBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/MarketplaceBase.js
 var require_MarketplaceBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/MarketplaceBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/MarketplaceBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -139458,9 +140564,9 @@ var require_MarketplaceBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Marketplace.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Marketplace.js
 var require_Marketplace = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Marketplace.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Marketplace.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -139472,9 +140578,9 @@ var require_Marketplace = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/bulk.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/bulk.js
 var require_bulk = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/bulk.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/bulk.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.BulkInstance = exports2.UpdateProfilesBulkRequest = exports2.ProfileData = void 0;
@@ -139586,9 +140692,9 @@ var require_bulk = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/conversationSummary.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/conversationSummary.js
 var require_conversationSummary = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/conversationSummary.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/conversationSummary.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -140023,9 +141129,9 @@ var require_conversationSummary = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/dataMapping.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/dataMapping.js
 var require_dataMapping = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/dataMapping.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/dataMapping.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -140478,9 +141584,9 @@ var require_dataMapping = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/identifier.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/identifier.js
 var require_identifier = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/identifier.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/identifier.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.IdentifierInstance = exports2.IdentifierContextImpl = exports2.IdentifierUpdate = exports2.Identifier = void 0;
@@ -140819,9 +141925,9 @@ var require_identifier = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/identityResolutionSetting.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/identityResolutionSetting.js
 var require_identityResolutionSetting = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/identityResolutionSetting.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/identityResolutionSetting.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.IdentityResolutionSettingInstance = exports2.IdentityResolutionSettingsCore = exports2.IdentifierConfig = void 0;
@@ -140969,9 +142075,9 @@ var require_identityResolutionSetting = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/import.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/import.js
 var require_import = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/import.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/import.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -141372,9 +142478,9 @@ var require_import = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/lookup.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/lookup.js
 var require_lookup = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/lookup.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/lookup.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.LookupInstance = exports2.Identifier = void 0;
@@ -141477,9 +142583,9 @@ var require_lookup = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/observation.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/observation.js
 var require_observation = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/observation.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/observation.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -141930,9 +143036,9 @@ var require_observation = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/operation.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/operation.js
 var require_operation3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/operation.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/operation.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.OperationInstance = exports2.OperationContextImpl = exports2.OperationStatusError = exports2.OperationResultResourceId = void 0;
@@ -142087,9 +143193,9 @@ var require_operation3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/profile.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/profile.js
 var require_profile = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/profile.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/profile.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -142573,9 +143679,9 @@ var require_profile = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/recall.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/recall.js
 var require_recall = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/recall.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/recall.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.RecallInstance = exports2.RecallSummaryInfo = exports2.RecallObservationInfo = exports2.Participant = exports2.MemoryRetrievalResponseMeta = exports2.MemoryRetrievalRequest = exports2.CommunicationRecipients = exports2.CommunicationContent = exports2.Communication = void 0;
@@ -142764,9 +143870,9 @@ var require_recall = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/revision.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/revision.js
 var require_revision = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/revision.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/revision.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -142942,9 +144048,9 @@ var require_revision = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/store.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/store.js
 var require_store = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/store.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/store.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -143428,9 +144534,9 @@ var require_store = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/trait.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/trait.js
 var require_trait = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/trait.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/trait.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -143603,9 +144709,9 @@ var require_trait = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/traitGroup.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/traitGroup.js
 var require_traitGroup = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/traitGroup.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/v1/traitGroup.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -144107,9 +145213,9 @@ var require_traitGroup = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/V1.js
 var require_V116 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/memory/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/memory/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -144235,9 +145341,9 @@ var require_V116 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/MemoryBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/MemoryBase.js
 var require_MemoryBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/MemoryBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/MemoryBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -144262,9 +145368,9 @@ var require_MemoryBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Memory.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Memory.js
 var require_Memory = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Memory.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Memory.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -144276,9 +145382,9 @@ var require_Memory = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/brandRegistration/brandRegistrationOtp.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/brandRegistration/brandRegistrationOtp.js
 var require_brandRegistrationOtp = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/brandRegistration/brandRegistrationOtp.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/brandRegistration/brandRegistrationOtp.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.BrandRegistrationOtpInstance = void 0;
@@ -144355,9 +145461,9 @@ var require_brandRegistrationOtp = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/brandRegistration/brandVetting.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/brandRegistration/brandVetting.js
 var require_brandVetting = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/brandRegistration/brandVetting.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/brandRegistration/brandVetting.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -144666,9 +145772,9 @@ var require_brandVetting = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/brandRegistration.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/brandRegistration.js
 var require_brandRegistration = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/brandRegistration.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/brandRegistration.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -145077,9 +146183,9 @@ var require_brandRegistration = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/deactivations.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/deactivations.js
 var require_deactivations = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/deactivations.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/deactivations.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.DeactivationsInstance = exports2.DeactivationsContextImpl = void 0;
@@ -145204,9 +146310,9 @@ var require_deactivations = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/domainCerts.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/domainCerts.js
 var require_domainCerts = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/domainCerts.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/domainCerts.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.DomainCertsInstance = exports2.DomainCertsContextImpl = void 0;
@@ -145441,9 +146547,9 @@ var require_domainCerts = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/domainConfig.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/domainConfig.js
 var require_domainConfig = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/domainConfig.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/domainConfig.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.DomainConfigInstance = exports2.DomainConfigContextImpl = void 0;
@@ -145652,9 +146758,9 @@ var require_domainConfig = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/domainConfigMessagingService.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/domainConfigMessagingService.js
 var require_domainConfigMessagingService = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/domainConfigMessagingService.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/domainConfigMessagingService.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.DomainConfigMessagingServiceInstance = exports2.DomainConfigMessagingServiceContextImpl = void 0;
@@ -145796,9 +146902,9 @@ var require_domainConfigMessagingService = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/domainValidateDn.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/domainValidateDn.js
 var require_domainValidateDn = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/domainValidateDn.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/domainValidateDn.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.DomainValidateDnInstance = exports2.DomainValidateDnContextImpl = void 0;
@@ -145928,9 +147034,9 @@ var require_domainValidateDn = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/externalCampaign.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/externalCampaign.js
 var require_externalCampaign = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/externalCampaign.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/externalCampaign.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ExternalCampaignInstance = void 0;
@@ -146041,9 +147147,9 @@ var require_externalCampaign = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/linkshorteningMessagingService.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/linkshorteningMessagingService.js
 var require_linkshorteningMessagingService = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/linkshorteningMessagingService.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/linkshorteningMessagingService.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.LinkshorteningMessagingServiceInstance = exports2.LinkshorteningMessagingServiceContextImpl = void 0;
@@ -146219,9 +147325,9 @@ var require_linkshorteningMessagingService = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/linkshorteningMessagingServiceDomainAssociation.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/linkshorteningMessagingServiceDomainAssociation.js
 var require_linkshorteningMessagingServiceDomainAssociation = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/linkshorteningMessagingServiceDomainAssociation.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/linkshorteningMessagingServiceDomainAssociation.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.LinkshorteningMessagingServiceDomainAssociationInstance = exports2.LinkshorteningMessagingServiceDomainAssociationContextImpl = void 0;
@@ -146347,9 +147453,9 @@ var require_linkshorteningMessagingServiceDomainAssociation = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/requestManagedCert.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/requestManagedCert.js
 var require_requestManagedCert = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/requestManagedCert.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/requestManagedCert.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.RequestManagedCertInstance = exports2.RequestManagedCertContextImpl = void 0;
@@ -146489,9 +147595,9 @@ var require_requestManagedCert = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/alphaSender.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/alphaSender.js
 var require_alphaSender = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/alphaSender.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/alphaSender.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -146831,9 +147937,9 @@ var require_alphaSender = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/channelSender.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/channelSender.js
 var require_channelSender = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/channelSender.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/channelSender.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -147175,9 +148281,9 @@ var require_channelSender = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/destinationAlphaSender.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/destinationAlphaSender.js
 var require_destinationAlphaSender = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/destinationAlphaSender.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/destinationAlphaSender.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -147527,9 +148633,9 @@ var require_destinationAlphaSender = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/phoneNumber.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/phoneNumber.js
 var require_phoneNumber3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/phoneNumber.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/phoneNumber.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -147871,9 +148977,9 @@ var require_phoneNumber3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/shortCode.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/shortCode.js
 var require_shortCode2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/shortCode.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/shortCode.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -148215,9 +149321,9 @@ var require_shortCode2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/usAppToPerson.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/usAppToPerson.js
 var require_usAppToPerson = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/usAppToPerson.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/usAppToPerson.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -148822,9 +149928,9 @@ var require_usAppToPerson = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/usAppToPersonUsecase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/usAppToPersonUsecase.js
 var require_usAppToPersonUsecase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/usAppToPersonUsecase.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service/usAppToPersonUsecase.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.UsAppToPersonUsecaseInstance = void 0;
@@ -148919,9 +150025,9 @@ var require_usAppToPersonUsecase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service.js
 var require_service7 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/service.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -149547,9 +150653,9 @@ var require_service7 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/tollfreeVerification.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/tollfreeVerification.js
 var require_tollfreeVerification = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/tollfreeVerification.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/tollfreeVerification.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -150366,9 +151472,9 @@ var require_tollfreeVerification = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/usecase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/usecase.js
 var require_usecase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/usecase.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v1/usecase.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.UsecaseInstance = void 0;
@@ -150439,9 +151545,9 @@ var require_usecase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/V1.js
 var require_V117 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -150540,9 +151646,9 @@ var require_V117 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v2/channelsSender.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v2/channelsSender.js
 var require_channelsSender = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v2/channelsSender.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v2/channelsSender.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -150562,6 +151668,7 @@ var require_channelsSender = __commonJS({
         this.verificationCode = payload["verification_code"];
         this.voiceApplicationSid = payload["voice_application_sid"];
         this.accountType = payload["account_type"];
+        this.userAccessToken = payload["user_access_token"];
       }
     };
     exports2.MessagingV2ChannelsSenderConfiguration = MessagingV2ChannelsSenderConfiguration;
@@ -151086,9 +152193,9 @@ var require_channelsSender = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v2/domainCerts.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v2/domainCerts.js
 var require_domainCerts2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v2/domainCerts.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v2/domainCerts.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.DomainCertsInstance = exports2.DomainCertsContextImpl = void 0;
@@ -151230,9 +152337,9 @@ var require_domainCerts2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v2/typingIndicator.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v2/typingIndicator.js
 var require_typingIndicator = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v2/typingIndicator.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v2/typingIndicator.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.TypingIndicatorInstance = void 0;
@@ -151331,9 +152438,9 @@ var require_typingIndicator = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/V2.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/V2.js
 var require_V210 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/V2.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/V2.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -151372,9 +152479,9 @@ var require_V210 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v3/messageCostEstimate.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v3/messageCostEstimate.js
 var require_messageCostEstimate = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v3/messageCostEstimate.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v3/messageCostEstimate.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.MessageCostEstimateInstance = exports2.MessageCostEstimateRange = exports2.MessageCostEstimateBidLevel = void 0;
@@ -151495,9 +152602,9 @@ var require_messageCostEstimate = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v3/typingIndicator.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v3/typingIndicator.js
 var require_typingIndicator2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v3/typingIndicator.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/v3/typingIndicator.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.TypingIndicatorInstance = exports2.TypingIndicatorRequest = void 0;
@@ -151596,9 +152703,9 @@ var require_typingIndicator2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/V3.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/V3.js
 var require_V34 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/messaging/V3.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/messaging/V3.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -151631,9 +152738,9 @@ var require_V34 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/MessagingBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/MessagingBase.js
 var require_MessagingBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/MessagingBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/MessagingBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -151668,9 +152775,9 @@ var require_MessagingBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Messaging.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Messaging.js
 var require_Messaging = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Messaging.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Messaging.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -151731,9 +152838,9 @@ var require_Messaging = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/monitor/v1/alert.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/monitor/v1/alert.js
 var require_alert = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/monitor/v1/alert.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/monitor/v1/alert.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -152012,9 +153119,9 @@ var require_alert = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/monitor/v1/event.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/monitor/v1/event.js
 var require_event3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/monitor/v1/event.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/monitor/v1/event.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -152295,9 +153402,9 @@ var require_event3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/monitor/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/monitor/V1.js
 var require_V118 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/monitor/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/monitor/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -152330,9 +153437,9 @@ var require_V118 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/MonitorBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/MonitorBase.js
 var require_MonitorBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/MonitorBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/MonitorBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -152357,9 +153464,9 @@ var require_MonitorBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Monitor.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Monitor.js
 var require_Monitor = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Monitor.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Monitor.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -152385,9 +153492,9 @@ var require_Monitor = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/notify/v1/credential.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/notify/v1/credential.js
 var require_credential8 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/notify/v1/credential.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/notify/v1/credential.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -152822,9 +153929,9 @@ var require_credential8 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/notify/v1/service/binding.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/notify/v1/service/binding.js
 var require_binding4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/notify/v1/service/binding.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/notify/v1/service/binding.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -153224,9 +154331,9 @@ var require_binding4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/notify/v1/service/notification.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/notify/v1/service/notification.js
 var require_notification4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/notify/v1/service/notification.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/notify/v1/service/notification.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.NotificationInstance = void 0;
@@ -153429,9 +154536,9 @@ var require_notification4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/notify/v1/service.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/notify/v1/service.js
 var require_service8 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/notify/v1/service.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/notify/v1/service.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -153978,9 +155085,9 @@ var require_service8 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/notify/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/notify/V1.js
 var require_V119 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/notify/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/notify/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -154013,9 +155120,9 @@ var require_V119 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/NotifyBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/NotifyBase.js
 var require_NotifyBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/NotifyBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/NotifyBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -154040,9 +155147,9 @@ var require_NotifyBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Notify.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Notify.js
 var require_Notify = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Notify.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Notify.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -154068,9 +155175,9 @@ var require_Notify = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/bulkEligibility.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/bulkEligibility.js
 var require_bulkEligibility = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/bulkEligibility.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/bulkEligibility.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.BulkEligibilityInstance = exports2.BulkEligibilityContextImpl = void 0;
@@ -154257,9 +155364,9 @@ var require_bulkEligibility = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/eligibility.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/eligibility.js
 var require_eligibility = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/eligibility.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/eligibility.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.EligibilityInstance = void 0;
@@ -154354,9 +155461,9 @@ var require_eligibility = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/embeddedSession.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/embeddedSession.js
 var require_embeddedSession = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/embeddedSession.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/embeddedSession.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.EmbeddedSessionInstance = exports2.NumbersV1CreateEmbeddedSessionRequest = void 0;
@@ -154459,9 +155566,9 @@ var require_embeddedSession = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingAllPortIn.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingAllPortIn.js
 var require_portingAllPortIn = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingAllPortIn.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingAllPortIn.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -154642,9 +155749,9 @@ var require_portingAllPortIn = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingPortIn.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingPortIn.js
 var require_portingPortIn = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingPortIn.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingPortIn.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.PortingPortInInstance = exports2.PortingPortInContextImpl = exports2.NumbersV1PortingPortInPhoneNumberResult = exports2.NumbersV1PortingPortInCreatePhoneNumbers = exports2.NumbersV1PortingPortInCreate = exports2.NumbersV1PortingLosingCarrierInformation = exports2.NumbersV1PortingAddress = void 0;
@@ -154959,9 +156066,9 @@ var require_portingPortIn = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingPortInPhoneNumber.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingPortInPhoneNumber.js
 var require_portingPortInPhoneNumber = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingPortInPhoneNumber.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingPortInPhoneNumber.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.PortingPortInPhoneNumberInstance = exports2.PortingPortInPhoneNumberContextImpl = void 0;
@@ -155167,9 +156274,9 @@ var require_portingPortInPhoneNumber = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingPortability.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingPortability.js
 var require_portingPortability = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingPortability.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingPortability.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.PortingPortabilityInstance = exports2.PortingPortabilityContextImpl = void 0;
@@ -155319,9 +156426,9 @@ var require_portingPortability = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingWebhookConfiguration.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingWebhookConfiguration.js
 var require_portingWebhookConfiguration = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingWebhookConfiguration.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingWebhookConfiguration.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.PortingWebhookConfigurationInstance = void 0;
@@ -155422,9 +156529,9 @@ var require_portingWebhookConfiguration = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingWebhookConfigurationDelete.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingWebhookConfigurationDelete.js
 var require_portingWebhookConfigurationDelete = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingWebhookConfigurationDelete.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/portingWebhookConfigurationDelete.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.PortingWebhookConfigurationDeleteContextImpl = void 0;
@@ -155496,9 +156603,9 @@ var require_portingWebhookConfigurationDelete = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/senderIdRegistration.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/senderIdRegistration.js
 var require_senderIdRegistration = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/senderIdRegistration.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/senderIdRegistration.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.SenderIdRegistrationInstance = exports2.NumbersV1EmbeddedSession = exports2.NumbersV1CreateEmbeddedRegistrationRequest = void 0;
@@ -155629,9 +156736,9 @@ var require_senderIdRegistration = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/signingRequestConfiguration.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/signingRequestConfiguration.js
 var require_signingRequestConfiguration = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/signingRequestConfiguration.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/signingRequestConfiguration.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -155855,9 +156962,9 @@ var require_signingRequestConfiguration = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/smsVerification.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/smsVerification.js
 var require_smsVerification = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/smsVerification.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/smsVerification.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.SmsVerificationInstance = exports2.NumbersV1SmsVerificationSendCodeAttempts = exports2.NumbersV1SmsVerificationRequest = void 0;
@@ -155965,9 +157072,9 @@ var require_smsVerification = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/smsVerificationCheck.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/smsVerificationCheck.js
 var require_smsVerificationCheck = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/smsVerificationCheck.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/smsVerificationCheck.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.SmsVerificationCheckInstance = exports2.NumbersV1SmsVerificationCheckRequest = void 0;
@@ -156070,9 +157177,9 @@ var require_smsVerificationCheck = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/voiceVerification.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/voiceVerification.js
 var require_voiceVerification = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/voiceVerification.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/voiceVerification.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.VoiceVerificationInstance = exports2.NumbersV1VoiceVerificationRequest = void 0;
@@ -156182,9 +157289,9 @@ var require_voiceVerification = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/webhook.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/webhook.js
 var require_webhook7 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/webhook.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v1/webhook.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.WebhookInstance = void 0;
@@ -156265,9 +157372,9 @@ var require_webhook7 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/V1.js
 var require_V120 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -156377,9 +157484,9 @@ var require_V120 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/application.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/application.js
 var require_application2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/application.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/application.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -156815,9 +157922,9 @@ var require_application2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/authorizationDocument/dependentHostedNumberOrder.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/authorizationDocument/dependentHostedNumberOrder.js
 var require_dependentHostedNumberOrder = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/authorizationDocument/dependentHostedNumberOrder.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/authorizationDocument/dependentHostedNumberOrder.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -157022,9 +158129,9 @@ var require_dependentHostedNumberOrder = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/authorizationDocument.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/authorizationDocument.js
 var require_authorizationDocument = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/authorizationDocument.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/authorizationDocument.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -157411,9 +158518,9 @@ var require_authorizationDocument = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/bulkHostedNumberOrder.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/bulkHostedNumberOrder.js
 var require_bulkHostedNumberOrder = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/bulkHostedNumberOrder.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/bulkHostedNumberOrder.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.BulkHostedNumberOrderInstance = exports2.BulkHostedNumberOrderContextImpl = void 0;
@@ -157610,9 +158717,9 @@ var require_bulkHostedNumberOrder = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/bundleClone.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/bundleClone.js
 var require_bundleClone = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/bundleClone.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/bundleClone.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.BundleCloneInstance = exports2.BundleCloneContextImpl = void 0;
@@ -157770,9 +158877,9 @@ var require_bundleClone = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/hostedNumberOrder.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/hostedNumberOrder.js
 var require_hostedNumberOrder = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/hostedNumberOrder.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/hostedNumberOrder.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -158295,9 +159402,9 @@ var require_hostedNumberOrder = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle/bundleCopy.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle/bundleCopy.js
 var require_bundleCopy = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle/bundleCopy.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle/bundleCopy.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -158519,9 +159626,9 @@ var require_bundleCopy = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle/evaluation.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle/evaluation.js
 var require_evaluation = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle/evaluation.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle/evaluation.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -158799,9 +159906,9 @@ var require_evaluation = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle/itemAssignment.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle/itemAssignment.js
 var require_itemAssignment = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle/itemAssignment.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle/itemAssignment.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -159137,9 +160244,9 @@ var require_itemAssignment = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle/replaceItems.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle/replaceItems.js
 var require_replaceItems = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle/replaceItems.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle/replaceItems.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ReplaceItemsInstance = void 0;
@@ -159252,9 +160359,9 @@ var require_replaceItems = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle.js
 var require_bundle = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/bundle.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -159793,9 +160900,9 @@ var require_bundle = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/endUser.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/endUser.js
 var require_endUser = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/endUser.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/endUser.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -160202,9 +161309,9 @@ var require_endUser = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/endUserType.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/endUserType.js
 var require_endUserType = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/endUserType.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/endUserType.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -160443,9 +161550,9 @@ var require_endUserType = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/regulation.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/regulation.js
 var require_regulation = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/regulation.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/regulation.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -160710,9 +161817,9 @@ var require_regulation = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/supportingDocument.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/supportingDocument.js
 var require_supportingDocument = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/supportingDocument.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/supportingDocument.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -161127,9 +162234,9 @@ var require_supportingDocument = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/supportingDocumentType.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/supportingDocumentType.js
 var require_supportingDocumentType = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/supportingDocumentType.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance/supportingDocumentType.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -161368,9 +162475,9 @@ var require_supportingDocumentType = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance.js
 var require_regulatoryCompliance = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/v2/regulatoryCompliance.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.RegulatoryComplianceListInstance = RegulatoryComplianceListInstance;
@@ -161447,9 +162554,9 @@ var require_regulatoryCompliance = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/V2.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/V2.js
 var require_V211 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/numbers/V2.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/numbers/V2.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -161506,9 +162613,9 @@ var require_V211 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/NumbersBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/NumbersBase.js
 var require_NumbersBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/NumbersBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/NumbersBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -161538,9 +162645,9 @@ var require_NumbersBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Numbers.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Numbers.js
 var require_Numbers = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Numbers.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Numbers.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -161559,9 +162666,9 @@ var require_Numbers = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/oauth/v1/authorize.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/oauth/v1/authorize.js
 var require_authorize2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/oauth/v1/authorize.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/oauth/v1/authorize.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.AuthorizeInstance = void 0;
@@ -161667,9 +162774,9 @@ var require_authorize2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/oauth/v1/token.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/oauth/v1/token.js
 var require_token4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/oauth/v1/token.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/oauth/v1/token.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.TokenInstance = void 0;
@@ -161800,9 +162907,9 @@ var require_token4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/oauth/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/oauth/V1.js
 var require_V121 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/oauth/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/oauth/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -161835,9 +162942,9 @@ var require_V121 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/oauth/v2/authorize.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/oauth/v2/authorize.js
 var require_authorize3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/oauth/v2/authorize.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/oauth/v2/authorize.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.AuthorizeInstance = void 0;
@@ -161951,9 +163058,9 @@ var require_authorize3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/oauth/v2/token.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/oauth/v2/token.js
 var require_token5 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/oauth/v2/token.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/oauth/v2/token.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.TokenInstance = void 0;
@@ -162088,9 +163195,9 @@ var require_token5 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/oauth/V2.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/oauth/V2.js
 var require_V212 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/oauth/V2.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/oauth/V2.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -162123,9 +163230,9 @@ var require_V212 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/OauthBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/OauthBase.js
 var require_OauthBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/OauthBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/OauthBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -162155,9 +163262,9 @@ var require_OauthBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Oauth.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Oauth.js
 var require_Oauth = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Oauth.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Oauth.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -162169,9 +163276,9 @@ var require_Oauth = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/hosted_numbers/authorizationDocument/dependentHostedNumberOrder.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/hosted_numbers/authorizationDocument/dependentHostedNumberOrder.js
 var require_dependentHostedNumberOrder2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/hosted_numbers/authorizationDocument/dependentHostedNumberOrder.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/hosted_numbers/authorizationDocument/dependentHostedNumberOrder.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -162388,9 +163495,9 @@ var require_dependentHostedNumberOrder2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/hosted_numbers/authorizationDocument.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/hosted_numbers/authorizationDocument.js
 var require_authorizationDocument2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/hosted_numbers/authorizationDocument.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/hosted_numbers/authorizationDocument.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -162862,9 +163969,9 @@ var require_authorizationDocument2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/hosted_numbers/hostedNumberOrder.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/hosted_numbers/hostedNumberOrder.js
 var require_hostedNumberOrder2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/hosted_numbers/hostedNumberOrder.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/hosted_numbers/hostedNumberOrder.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -163409,9 +164516,9 @@ var require_hostedNumberOrder2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/HostedNumbers.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/HostedNumbers.js
 var require_HostedNumbers = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/HostedNumbers.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/HostedNumbers.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -163444,9 +164551,9 @@ var require_HostedNumbers = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/marketplace/availableAddOn/availableAddOnExtension.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/marketplace/availableAddOn/availableAddOnExtension.js
 var require_availableAddOnExtension2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/marketplace/availableAddOn/availableAddOnExtension.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/marketplace/availableAddOn/availableAddOnExtension.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -163693,9 +164800,9 @@ var require_availableAddOnExtension2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/marketplace/availableAddOn.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/marketplace/availableAddOn.js
 var require_availableAddOn2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/marketplace/availableAddOn.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/marketplace/availableAddOn.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -163949,9 +165056,9 @@ var require_availableAddOn2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/marketplace/installedAddOn/installedAddOnExtension.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/marketplace/installedAddOn/installedAddOnExtension.js
 var require_installedAddOnExtension2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/marketplace/installedAddOn/installedAddOnExtension.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/marketplace/installedAddOn/installedAddOnExtension.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -164255,9 +165362,9 @@ var require_installedAddOnExtension2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/marketplace/installedAddOn.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/marketplace/installedAddOn.js
 var require_installedAddOn2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/marketplace/installedAddOn.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/marketplace/installedAddOn.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -164683,9 +165790,9 @@ var require_installedAddOn2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/Marketplace.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/Marketplace.js
 var require_Marketplace2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/Marketplace.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/Marketplace.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -164718,9 +165825,9 @@ var require_Marketplace2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/wireless/command.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/wireless/command.js
 var require_command = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/wireless/command.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/wireless/command.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -165058,9 +166165,9 @@ var require_command = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/wireless/ratePlan.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/wireless/ratePlan.js
 var require_ratePlan = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/wireless/ratePlan.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/wireless/ratePlan.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -165505,9 +166612,9 @@ var require_ratePlan = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/wireless/sim/usage.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/wireless/sim/usage.js
 var require_usage2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/wireless/sim/usage.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/wireless/sim/usage.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.UsageInstance = exports2.UsageContextImpl = void 0;
@@ -165660,9 +166767,9 @@ var require_usage2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/wireless/sim.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/wireless/sim.js
 var require_sim = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/wireless/sim.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/wireless/sim.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -166083,9 +167190,9 @@ var require_sim = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/Wireless.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/Wireless.js
 var require_Wireless = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/preview/Wireless.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/preview/Wireless.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -166124,9 +167231,9 @@ var require_Wireless = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/PreviewBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/PreviewBase.js
 var require_PreviewBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/PreviewBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/PreviewBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -166161,9 +167268,9 @@ var require_PreviewBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Preview.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Preview.js
 var require_Preview = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Preview.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Preview.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -166224,9 +167331,9 @@ var require_Preview = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/messaging/country.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/messaging/country.js
 var require_country = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/messaging/country.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/messaging/country.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -166492,9 +167599,9 @@ var require_country = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/messaging.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/messaging.js
 var require_messaging = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/messaging.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/messaging.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.MessagingListInstance = MessagingListInstance;
@@ -166526,9 +167633,9 @@ var require_messaging = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/phoneNumber/country.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/phoneNumber/country.js
 var require_country2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/phoneNumber/country.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/phoneNumber/country.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -166775,9 +167882,9 @@ var require_country2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/phoneNumber.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/phoneNumber.js
 var require_phoneNumber4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/phoneNumber.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/phoneNumber.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.PhoneNumberListInstance = PhoneNumberListInstance;
@@ -166809,9 +167916,9 @@ var require_phoneNumber4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/voice/country.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/voice/country.js
 var require_country3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/voice/country.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/voice/country.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -167069,9 +168176,9 @@ var require_country3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/voice/number.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/voice/number.js
 var require_number = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/voice/number.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/voice/number.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.NumberInstance = exports2.NumberContextImpl = exports2.PricingV1VoiceVoiceNumberOutboundCallPrice = exports2.PricingV1VoiceVoiceNumberInboundCallPrice = void 0;
@@ -167222,9 +168329,9 @@ var require_number = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/voice.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/voice.js
 var require_voice = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/voice.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v1/voice.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.VoiceListInstance = VoiceListInstance;
@@ -167265,9 +168372,9 @@ var require_voice = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/V1.js
 var require_V122 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -167306,9 +168413,9 @@ var require_V122 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/country.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/country.js
 var require_country4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/country.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/country.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -167567,9 +168674,9 @@ var require_country4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/number.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/number.js
 var require_number2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/number.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/number.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.NumberInstance = exports2.NumberContextImpl = exports2.PricingV2TrunkingNumberOriginatingCallPrice = exports2.PricingV2TrunkingCountryInstanceTerminatingPrefixPrices = void 0;
@@ -167733,9 +168840,9 @@ var require_number2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/voice/country.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/voice/country.js
 var require_country5 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/voice/country.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/voice/country.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -167994,9 +169101,9 @@ var require_country5 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/voice/number.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/voice/number.js
 var require_number3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/voice/number.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/voice/number.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.NumberInstance = exports2.NumberContextImpl = exports2.PricingV2VoiceVoiceNumberOutboundCallPrices = exports2.PricingV2VoiceVoiceNumberInboundCallPrice = void 0;
@@ -168158,9 +169265,9 @@ var require_number3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/voice.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/voice.js
 var require_voice2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/voice.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/v2/voice.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.VoiceListInstance = VoiceListInstance;
@@ -168201,9 +169308,9 @@ var require_voice2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/V2.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/V2.js
 var require_V213 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/pricing/V2.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/pricing/V2.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -168242,9 +169349,9 @@ var require_V213 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/PricingBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/PricingBase.js
 var require_PricingBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/PricingBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/PricingBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -168274,9 +169381,9 @@ var require_PricingBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Pricing.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Pricing.js
 var require_Pricing = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Pricing.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Pricing.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -168323,9 +169430,9 @@ var require_Pricing = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/phoneNumber.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/phoneNumber.js
 var require_phoneNumber5 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/phoneNumber.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/phoneNumber.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -168740,9 +169847,9 @@ var require_phoneNumber5 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/session/interaction.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/session/interaction.js
 var require_interaction2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/session/interaction.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/session/interaction.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -169063,9 +170170,9 @@ var require_interaction2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/session/participant/messageInteraction.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/session/participant/messageInteraction.js
 var require_messageInteraction = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/session/participant/messageInteraction.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/session/participant/messageInteraction.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -169410,9 +170517,9 @@ var require_messageInteraction = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/session/participant.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/session/participant.js
 var require_participant6 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/session/participant.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/session/participant.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -169791,9 +170898,9 @@ var require_participant6 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/session.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/session.js
 var require_session = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/session.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service/session.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -170258,9 +171365,9 @@ var require_session = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service.js
 var require_service9 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/proxy/v1/service.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -170741,9 +171848,9 @@ var require_service9 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/proxy/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/proxy/V1.js
 var require_V123 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/proxy/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/proxy/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -170770,9 +171877,9 @@ var require_V123 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ProxyBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ProxyBase.js
 var require_ProxyBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ProxyBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ProxyBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -170797,9 +171904,9 @@ var require_ProxyBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Proxy.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Proxy.js
 var require_Proxy = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Proxy.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Proxy.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -170818,9 +171925,9 @@ var require_Proxy = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/routes/v2/phoneNumber.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/routes/v2/phoneNumber.js
 var require_phoneNumber6 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/routes/v2/phoneNumber.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/routes/v2/phoneNumber.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.PhoneNumberInstance = exports2.PhoneNumberContextImpl = void 0;
@@ -171019,9 +172126,9 @@ var require_phoneNumber6 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/routes/v2/sipDomain.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/routes/v2/sipDomain.js
 var require_sipDomain = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/routes/v2/sipDomain.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/routes/v2/sipDomain.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.SipDomainInstance = exports2.SipDomainContextImpl = void 0;
@@ -171220,9 +172327,9 @@ var require_sipDomain = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/routes/v2/trunk.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/routes/v2/trunk.js
 var require_trunk = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/routes/v2/trunk.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/routes/v2/trunk.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.TrunkInstance = exports2.TrunkContextImpl = void 0;
@@ -171421,9 +172528,9 @@ var require_trunk = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/routes/V2.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/routes/V2.js
 var require_V214 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/routes/V2.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/routes/V2.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -171462,9 +172569,9 @@ var require_V214 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/routes/v3/isoCountryCode.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/routes/v3/isoCountryCode.js
 var require_isoCountryCode = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/routes/v3/isoCountryCode.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/routes/v3/isoCountryCode.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.IsoCountryCodeInstance = exports2.IsoCountryCodeContextImpl = void 0;
@@ -171667,9 +172774,9 @@ var require_isoCountryCode = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/routes/v3/phoneNumber.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/routes/v3/phoneNumber.js
 var require_phoneNumber7 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/routes/v3/phoneNumber.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/routes/v3/phoneNumber.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.PhoneNumberInstance = exports2.PhoneNumberContextImpl = void 0;
@@ -171873,9 +172980,9 @@ var require_phoneNumber7 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/routes/V3.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/routes/V3.js
 var require_V35 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/routes/V3.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/routes/V3.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -171907,9 +173014,9 @@ var require_V35 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/RoutesBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/RoutesBase.js
 var require_RoutesBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/RoutesBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/RoutesBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -171939,9 +173046,9 @@ var require_RoutesBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Routes.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Routes.js
 var require_Routes = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Routes.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Routes.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -171974,9 +173081,9 @@ var require_Routes = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/asset/assetVersion.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/asset/assetVersion.js
 var require_assetVersion = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/asset/assetVersion.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/asset/assetVersion.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -172233,9 +173340,9 @@ var require_assetVersion = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/asset.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/asset.js
 var require_asset = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/asset.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/asset.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -172641,9 +173748,9 @@ var require_asset = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/build/buildStatus.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/build/buildStatus.js
 var require_buildStatus = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/build/buildStatus.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/build/buildStatus.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.BuildStatusInstance = exports2.BuildStatusContextImpl = void 0;
@@ -172784,9 +173891,9 @@ var require_buildStatus = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/build/buildStatusDetail.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/build/buildStatusDetail.js
 var require_buildStatusDetail = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/build/buildStatusDetail.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/build/buildStatusDetail.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.BuildStatusDetailInstance = exports2.BuildStatusDetailContextImpl = void 0;
@@ -172931,9 +174038,9 @@ var require_buildStatusDetail = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/build.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/build.js
 var require_build = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/build.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/build.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -173317,9 +174424,9 @@ var require_build = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/environment/deployment.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/environment/deployment.js
 var require_deployment = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/environment/deployment.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/environment/deployment.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -173629,9 +174736,9 @@ var require_deployment = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/environment/log.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/environment/log.js
 var require_log = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/environment/log.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/environment/log.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -173908,9 +175015,9 @@ var require_log = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/environment/variable.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/environment/variable.js
 var require_variable = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/environment/variable.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/environment/variable.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -174327,9 +175434,9 @@ var require_variable = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/environment.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/environment.js
 var require_environment = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/environment.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/environment.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -174712,9 +175819,9 @@ var require_environment = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/function/functionVersion/functionVersionContent.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/function/functionVersion/functionVersionContent.js
 var require_functionVersionContent = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/function/functionVersion/functionVersionContent.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/function/functionVersion/functionVersionContent.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.FunctionVersionContentInstance = exports2.FunctionVersionContentContextImpl = void 0;
@@ -174863,9 +175970,9 @@ var require_functionVersionContent = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/function/functionVersion.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/function/functionVersion.js
 var require_functionVersion = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/function/functionVersion.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/function/functionVersion.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -175135,9 +176242,9 @@ var require_functionVersion = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/function.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/function.js
 var require_function = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/function.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service/function.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -175543,9 +176650,9 @@ var require_function = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service.js
 var require_service10 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/v1/service.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -176010,9 +177117,9 @@ var require_service10 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/V1.js
 var require_V124 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/serverless/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/serverless/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -176039,9 +177146,9 @@ var require_V124 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ServerlessBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ServerlessBase.js
 var require_ServerlessBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/ServerlessBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/ServerlessBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -176066,9 +177173,9 @@ var require_ServerlessBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Serverless.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Serverless.js
 var require_Serverless = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Serverless.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Serverless.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -176087,9 +177194,9 @@ var require_Serverless = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/engagement/engagementContext.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/engagement/engagementContext.js
 var require_engagementContext = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/engagement/engagementContext.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/engagement/engagementContext.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.EngagementContextInstance = exports2.EngagementContextContextImpl = void 0;
@@ -176230,9 +177337,9 @@ var require_engagementContext = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/engagement/step/stepContext.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/engagement/step/stepContext.js
 var require_stepContext = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/engagement/step/stepContext.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/engagement/step/stepContext.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.StepContextInstance = exports2.StepContextContextImpl = void 0;
@@ -176381,9 +177488,9 @@ var require_stepContext = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/engagement/step.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/engagement/step.js
 var require_step = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/engagement/step.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/engagement/step.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -176663,9 +177770,9 @@ var require_step = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/engagement.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/engagement.js
 var require_engagement = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/engagement.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/engagement.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -177045,9 +178152,9 @@ var require_engagement = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/execution/executionContext.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/execution/executionContext.js
 var require_executionContext = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/execution/executionContext.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/execution/executionContext.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ExecutionContextInstance = exports2.ExecutionContextContextImpl = void 0;
@@ -177188,9 +178295,9 @@ var require_executionContext = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/execution/executionStep/executionStepContext.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/execution/executionStep/executionStepContext.js
 var require_executionStepContext = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/execution/executionStep/executionStepContext.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/execution/executionStep/executionStepContext.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ExecutionStepContextInstance = exports2.ExecutionStepContextContextImpl = void 0;
@@ -177339,9 +178446,9 @@ var require_executionStepContext = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/execution/executionStep.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/execution/executionStep.js
 var require_executionStep = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/execution/executionStep.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/execution/executionStep.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -177621,9 +178728,9 @@ var require_executionStep = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/execution.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/execution.js
 var require_execution = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/execution.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow/execution.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -178066,9 +179173,9 @@ var require_execution = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow.js
 var require_flow = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v1/flow.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -178379,9 +179486,9 @@ var require_flow = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/V1.js
 var require_V125 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -178408,9 +179515,9 @@ var require_V125 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/execution/executionContext.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/execution/executionContext.js
 var require_executionContext2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/execution/executionContext.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/execution/executionContext.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ExecutionContextInstance = exports2.ExecutionContextContextImpl = void 0;
@@ -178551,9 +179658,9 @@ var require_executionContext2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/execution/executionStep/executionStepContext.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/execution/executionStep/executionStepContext.js
 var require_executionStepContext2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/execution/executionStep/executionStepContext.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/execution/executionStep/executionStepContext.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ExecutionStepContextInstance = exports2.ExecutionStepContextContextImpl = void 0;
@@ -178702,9 +179809,9 @@ var require_executionStepContext2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/execution/executionStep.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/execution/executionStep.js
 var require_executionStep2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/execution/executionStep.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/execution/executionStep.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -178984,9 +180091,9 @@ var require_executionStep2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/execution.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/execution.js
 var require_execution2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/execution.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/execution.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -179437,9 +180544,9 @@ var require_execution2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/flowRevision.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/flowRevision.js
 var require_flowRevision = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/flowRevision.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/flowRevision.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -179700,9 +180807,9 @@ var require_flowRevision = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/flowTestUser.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/flowTestUser.js
 var require_flowTestUser = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/flowTestUser.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow/flowTestUser.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.FlowTestUserInstance = exports2.FlowTestUserContextImpl = void 0;
@@ -179888,9 +180995,9 @@ var require_flowTestUser = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow.js
 var require_flow2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flow.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -180368,9 +181475,9 @@ var require_flow2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flowValidate.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flowValidate.js
 var require_flowValidate = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flowValidate.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/v2/flowValidate.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.FlowValidateInstance = void 0;
@@ -180481,9 +181588,9 @@ var require_flowValidate = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/V2.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/V2.js
 var require_V215 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/studio/V2.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/studio/V2.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -180516,9 +181623,9 @@ var require_V215 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/StudioBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/StudioBase.js
 var require_StudioBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/StudioBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/StudioBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -180548,9 +181655,9 @@ var require_StudioBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Studio.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Studio.js
 var require_Studio = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Studio.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Studio.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -180576,9 +181683,9 @@ var require_Studio = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/esimProfile.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/esimProfile.js
 var require_esimProfile = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/esimProfile.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/esimProfile.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -180908,9 +182015,9 @@ var require_esimProfile = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/fleet.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/fleet.js
 var require_fleet = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/fleet.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/fleet.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -181333,9 +182440,9 @@ var require_fleet = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/ipCommand.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/ipCommand.js
 var require_ipCommand = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/ipCommand.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/ipCommand.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -181681,9 +182788,9 @@ var require_ipCommand = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/network.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/network.js
 var require_network = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/network.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/network.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -181934,9 +183041,9 @@ var require_network = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/networkAccessProfile/networkAccessProfileNetwork.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/networkAccessProfile/networkAccessProfileNetwork.js
 var require_networkAccessProfileNetwork = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/networkAccessProfile/networkAccessProfileNetwork.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/networkAccessProfile/networkAccessProfileNetwork.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -182272,9 +183379,9 @@ var require_networkAccessProfileNetwork = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/networkAccessProfile.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/networkAccessProfile.js
 var require_networkAccessProfile = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/networkAccessProfile.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/networkAccessProfile.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -182638,9 +183745,9 @@ var require_networkAccessProfile = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/settingsUpdate.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/settingsUpdate.js
 var require_settingsUpdate = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/settingsUpdate.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/settingsUpdate.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -182813,9 +183920,9 @@ var require_settingsUpdate = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/sim/billingPeriod.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/sim/billingPeriod.js
 var require_billingPeriod = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/sim/billingPeriod.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/sim/billingPeriod.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -182984,9 +184091,9 @@ var require_billingPeriod = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/sim/simIpAddress.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/sim/simIpAddress.js
 var require_simIpAddress = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/sim/simIpAddress.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/sim/simIpAddress.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -183143,9 +184250,9 @@ var require_simIpAddress = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/sim.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/sim.js
 var require_sim2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/sim.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/sim.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -183560,9 +184667,9 @@ var require_sim2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/smsCommand.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/smsCommand.js
 var require_smsCommand = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/smsCommand.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/smsCommand.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -183884,9 +184991,9 @@ var require_smsCommand = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/usageRecord.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/usageRecord.js
 var require_usageRecord = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/usageRecord.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/v1/usageRecord.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -184089,9 +185196,9 @@ var require_usageRecord = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/V1.js
 var require_V126 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/supersim/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/supersim/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -184166,9 +185273,9 @@ var require_V126 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/SupersimBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/SupersimBase.js
 var require_SupersimBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/SupersimBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/SupersimBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -184193,9 +185300,9 @@ var require_SupersimBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Supersim.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Supersim.js
 var require_Supersim = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Supersim.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Supersim.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -184270,9 +185377,9 @@ var require_Supersim = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/document/documentPermission.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/document/documentPermission.js
 var require_documentPermission = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/document/documentPermission.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/document/documentPermission.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -184646,9 +185753,9 @@ var require_documentPermission = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/document.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/document.js
 var require_document = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/document.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/document.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -185082,9 +186189,9 @@ var require_document = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncList/syncListItem.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncList/syncListItem.js
 var require_syncListItem = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncList/syncListItem.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncList/syncListItem.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -185543,9 +186650,9 @@ var require_syncListItem = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncList/syncListPermission.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncList/syncListPermission.js
 var require_syncListPermission = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncList/syncListPermission.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncList/syncListPermission.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -185919,9 +187026,9 @@ var require_syncListPermission = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncList.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncList.js
 var require_syncList = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncList.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncList.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -186360,9 +187467,9 @@ var require_syncList = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncMap/syncMapItem.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncMap/syncMapItem.js
 var require_syncMapItem = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncMap/syncMapItem.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncMap/syncMapItem.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -186829,9 +187936,9 @@ var require_syncMapItem = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncMap/syncMapPermission.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncMap/syncMapPermission.js
 var require_syncMapPermission = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncMap/syncMapPermission.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncMap/syncMapPermission.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -187205,9 +188312,9 @@ var require_syncMapPermission = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncMap.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncMap.js
 var require_syncMap = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncMap.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncMap.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -187646,9 +188753,9 @@ var require_syncMap = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncStream/streamMessage.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncStream/streamMessage.js
 var require_streamMessage = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncStream/streamMessage.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncStream/streamMessage.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.StreamMessageInstance = void 0;
@@ -187748,9 +188855,9 @@ var require_streamMessage = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncStream.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncStream.js
 var require_syncStream = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncStream.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service/syncStream.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -188168,9 +189275,9 @@ var require_syncStream = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service.js
 var require_service11 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/v1/service.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -188667,9 +189774,9 @@ var require_service11 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/V1.js
 var require_V127 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/sync/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/sync/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -188696,9 +189803,9 @@ var require_V127 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/SyncBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/SyncBase.js
 var require_SyncBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/SyncBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/SyncBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -188723,9 +189830,9 @@ var require_SyncBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Sync.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Sync.js
 var require_Sync = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Sync.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Sync.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -188744,9 +189851,9 @@ var require_Sync = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/activity.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/activity.js
 var require_activity = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/activity.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/activity.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -189157,9 +190264,9 @@ var require_activity = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/event.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/event.js
 var require_event4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/event.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/event.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -189472,9 +190579,9 @@ var require_event4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/task/reservation.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/task/reservation.js
 var require_reservation = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/task/reservation.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/task/reservation.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -190018,9 +191125,9 @@ var require_reservation = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/task.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/task.js
 var require_task = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/task.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/task.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -190568,9 +191675,9 @@ var require_task = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskChannel.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskChannel.js
 var require_taskChannel = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskChannel.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskChannel.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -190987,9 +192094,9 @@ var require_taskChannel = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueueBulkRealTimeStatistics.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueueBulkRealTimeStatistics.js
 var require_taskQueueBulkRealTimeStatistics = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueueBulkRealTimeStatistics.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueueBulkRealTimeStatistics.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.TaskQueueBulkRealTimeStatisticsInstance = void 0;
@@ -191096,9 +192203,9 @@ var require_taskQueueBulkRealTimeStatistics = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueueCumulativeStatistics.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueueCumulativeStatistics.js
 var require_taskQueueCumulativeStatistics = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueueCumulativeStatistics.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueueCumulativeStatistics.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.TaskQueueCumulativeStatisticsInstance = exports2.TaskQueueCumulativeStatisticsContextImpl = void 0;
@@ -191295,9 +192402,9 @@ var require_taskQueueCumulativeStatistics = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueueRealTimeStatistics.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueueRealTimeStatistics.js
 var require_taskQueueRealTimeStatistics = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueueRealTimeStatistics.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueueRealTimeStatistics.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.TaskQueueRealTimeStatisticsInstance = exports2.TaskQueueRealTimeStatisticsContextImpl = void 0;
@@ -191462,9 +192569,9 @@ var require_taskQueueRealTimeStatistics = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueueStatistics.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueueStatistics.js
 var require_taskQueueStatistics = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueueStatistics.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueueStatistics.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.TaskQueueStatisticsInstance = exports2.TaskQueueStatisticsContextImpl = void 0;
@@ -191629,9 +192736,9 @@ var require_taskQueueStatistics = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueuesStatistics.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueuesStatistics.js
 var require_taskQueuesStatistics = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueuesStatistics.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue/taskQueuesStatistics.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -191818,9 +192925,9 @@ var require_taskQueuesStatistics = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue.js
 var require_taskQueue = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/taskQueue.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -192338,9 +193445,9 @@ var require_taskQueue = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/reservation.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/reservation.js
 var require_reservation2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/reservation.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/reservation.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -192872,9 +193979,9 @@ var require_reservation2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workerChannel.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workerChannel.js
 var require_workerChannel = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workerChannel.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workerChannel.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -193202,9 +194309,9 @@ var require_workerChannel = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workerStatistics.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workerStatistics.js
 var require_workerStatistics = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workerStatistics.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workerStatistics.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.WorkerStatisticsInstance = exports2.WorkerStatisticsContextImpl = void 0;
@@ -193363,9 +194470,9 @@ var require_workerStatistics = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workersCumulativeStatistics.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workersCumulativeStatistics.js
 var require_workersCumulativeStatistics = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workersCumulativeStatistics.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workersCumulativeStatistics.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.WorkersCumulativeStatisticsInstance = exports2.WorkersCumulativeStatisticsContextImpl = void 0;
@@ -193532,9 +194639,9 @@ var require_workersCumulativeStatistics = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workersRealTimeStatistics.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workersRealTimeStatistics.js
 var require_workersRealTimeStatistics = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workersRealTimeStatistics.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workersRealTimeStatistics.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.WorkersRealTimeStatisticsInstance = exports2.WorkersRealTimeStatisticsContextImpl = void 0;
@@ -193675,9 +194782,9 @@ var require_workersRealTimeStatistics = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workersStatistics.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workersStatistics.js
 var require_workersStatistics = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workersStatistics.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker/workersStatistics.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.WorkersStatisticsInstance = exports2.WorkersStatisticsContextImpl = void 0;
@@ -193842,9 +194949,9 @@ var require_workersStatistics = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker.js
 var require_worker = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/worker.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -194377,9 +195484,9 @@ var require_worker = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workflow/workflowCumulativeStatistics.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workflow/workflowCumulativeStatistics.js
 var require_workflowCumulativeStatistics = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workflow/workflowCumulativeStatistics.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workflow/workflowCumulativeStatistics.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.WorkflowCumulativeStatisticsInstance = exports2.WorkflowCumulativeStatisticsContextImpl = void 0;
@@ -194576,9 +195683,9 @@ var require_workflowCumulativeStatistics = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workflow/workflowRealTimeStatistics.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workflow/workflowRealTimeStatistics.js
 var require_workflowRealTimeStatistics = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workflow/workflowRealTimeStatistics.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workflow/workflowRealTimeStatistics.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.WorkflowRealTimeStatisticsInstance = exports2.WorkflowRealTimeStatisticsContextImpl = void 0;
@@ -194733,9 +195840,9 @@ var require_workflowRealTimeStatistics = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workflow/workflowStatistics.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workflow/workflowStatistics.js
 var require_workflowStatistics = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workflow/workflowStatistics.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workflow/workflowStatistics.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.WorkflowStatisticsInstance = exports2.WorkflowStatisticsContextImpl = void 0;
@@ -194900,9 +196007,9 @@ var require_workflowStatistics = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workflow.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workflow.js
 var require_workflow = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workflow.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workflow.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -195386,9 +196493,9 @@ var require_workflow = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workspaceCumulativeStatistics.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workspaceCumulativeStatistics.js
 var require_workspaceCumulativeStatistics = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workspaceCumulativeStatistics.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workspaceCumulativeStatistics.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.WorkspaceCumulativeStatisticsInstance = exports2.WorkspaceCumulativeStatisticsContextImpl = void 0;
@@ -195577,9 +196684,9 @@ var require_workspaceCumulativeStatistics = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workspaceRealTimeStatistics.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workspaceRealTimeStatistics.js
 var require_workspaceRealTimeStatistics = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workspaceRealTimeStatistics.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workspaceRealTimeStatistics.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.WorkspaceRealTimeStatisticsInstance = exports2.WorkspaceRealTimeStatisticsContextImpl = void 0;
@@ -195730,9 +196837,9 @@ var require_workspaceRealTimeStatistics = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workspaceStatistics.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workspaceStatistics.js
 var require_workspaceStatistics = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workspaceStatistics.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace/workspaceStatistics.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.WorkspaceStatisticsInstance = exports2.WorkspaceStatisticsContextImpl = void 0;
@@ -195889,9 +196996,9 @@ var require_workspaceStatistics = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace.js
 var require_workspace = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/v1/workspace.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -196454,9 +197561,9 @@ var require_workspace = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/V1.js
 var require_V128 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/taskrouter/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -196483,9 +197590,9 @@ var require_V128 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/TaskrouterBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/TaskrouterBase.js
 var require_TaskrouterBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/TaskrouterBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/TaskrouterBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -196510,9 +197617,9 @@ var require_TaskrouterBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Taskrouter.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Taskrouter.js
 var require_Taskrouter = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Taskrouter.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Taskrouter.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -196531,9 +197638,9 @@ var require_Taskrouter = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/credentialList.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/credentialList.js
 var require_credentialList2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/credentialList.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/credentialList.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -196871,9 +197978,9 @@ var require_credentialList2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/ipAccessControlList.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/ipAccessControlList.js
 var require_ipAccessControlList2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/ipAccessControlList.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/ipAccessControlList.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -197211,9 +198318,9 @@ var require_ipAccessControlList2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/originationUrl.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/originationUrl.js
 var require_originationUrl = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/originationUrl.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/originationUrl.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -197664,9 +198771,9 @@ var require_originationUrl = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/phoneNumber.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/phoneNumber.js
 var require_phoneNumber8 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/phoneNumber.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/phoneNumber.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -198042,9 +199149,9 @@ var require_phoneNumber8 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/recording.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/recording.js
 var require_recording4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/recording.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk/recording.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.RecordingInstance = exports2.RecordingContextImpl = void 0;
@@ -198234,9 +199341,9 @@ var require_recording4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk.js
 var require_trunk2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trunking/v1/trunk.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -198760,9 +199867,9 @@ var require_trunk2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trunking/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trunking/V1.js
 var require_V129 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trunking/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trunking/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -198789,9 +199896,9 @@ var require_V129 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/TrunkingBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/TrunkingBase.js
 var require_TrunkingBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/TrunkingBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/TrunkingBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -198816,9 +199923,9 @@ var require_TrunkingBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Trunking.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Trunking.js
 var require_Trunking = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Trunking.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Trunking.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -198837,9 +199944,9 @@ var require_Trunking = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/a2PBrandRegistration.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/a2PBrandRegistration.js
 var require_a2PBrandRegistration = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/a2PBrandRegistration.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/a2PBrandRegistration.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.A2PBrandRegistrationInstance = exports2.TrusthubV1A2pBrandRegistrationRequest = void 0;
@@ -198965,9 +200072,9 @@ var require_a2PBrandRegistration = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/a2PBrandRegistrationEmbeddedSession.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/a2PBrandRegistrationEmbeddedSession.js
 var require_a2PBrandRegistrationEmbeddedSession = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/a2PBrandRegistrationEmbeddedSession.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/a2PBrandRegistrationEmbeddedSession.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.A2PBrandRegistrationEmbeddedSessionInstance = void 0;
@@ -199046,9 +200153,9 @@ var require_a2PBrandRegistrationEmbeddedSession = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/a2PCampaignRegistration.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/a2PCampaignRegistration.js
 var require_a2PCampaignRegistration = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/a2PCampaignRegistration.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/a2PCampaignRegistration.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.A2PCampaignRegistrationInstance = exports2.TrusthubV1A2pCampaignRegistrationRequest = void 0;
@@ -199171,9 +200278,9 @@ var require_a2PCampaignRegistration = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/a2PCampaignRegistrationEmbeddedSession.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/a2PCampaignRegistrationEmbeddedSession.js
 var require_a2PCampaignRegistrationEmbeddedSession = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/a2PCampaignRegistrationEmbeddedSession.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/a2PCampaignRegistrationEmbeddedSession.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.A2PCampaignRegistrationEmbeddedSessionInstance = void 0;
@@ -199252,9 +200359,9 @@ var require_a2PCampaignRegistrationEmbeddedSession = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/complianceInquiries.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/complianceInquiries.js
 var require_complianceInquiries = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/complianceInquiries.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/complianceInquiries.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ComplianceInquiriesInstance = exports2.ComplianceInquiriesContextImpl = void 0;
@@ -199451,9 +200558,9 @@ var require_complianceInquiries = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/complianceRegistrationInquiries.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/complianceRegistrationInquiries.js
 var require_complianceRegistrationInquiries = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/complianceRegistrationInquiries.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/complianceRegistrationInquiries.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ComplianceRegistrationInquiriesInstance = exports2.ComplianceRegistrationInquiriesContextImpl = void 0;
@@ -199798,9 +200905,9 @@ var require_complianceRegistrationInquiries = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/complianceTollfreeInquiries.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/complianceTollfreeInquiries.js
 var require_complianceTollfreeInquiries = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/complianceTollfreeInquiries.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/complianceTollfreeInquiries.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ComplianceTollfreeInquiriesInstance = void 0;
@@ -200049,9 +201156,9 @@ var require_complianceTollfreeInquiries = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfiles/customerProfilesChannelEndpointAssignment.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfiles/customerProfilesChannelEndpointAssignment.js
 var require_customerProfilesChannelEndpointAssignment = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfiles/customerProfilesChannelEndpointAssignment.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfiles/customerProfilesChannelEndpointAssignment.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -200404,9 +201511,9 @@ var require_customerProfilesChannelEndpointAssignment = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfiles/customerProfilesEntityAssignments.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfiles/customerProfilesEntityAssignments.js
 var require_customerProfilesEntityAssignments = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfiles/customerProfilesEntityAssignments.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfiles/customerProfilesEntityAssignments.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -200746,9 +201853,9 @@ var require_customerProfilesEntityAssignments = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfiles/customerProfilesEvaluations.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfiles/customerProfilesEvaluations.js
 var require_customerProfilesEvaluations = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfiles/customerProfilesEvaluations.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfiles/customerProfilesEvaluations.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -201046,9 +202153,9 @@ var require_customerProfilesEvaluations = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfiles.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfiles.js
 var require_customerProfiles = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfiles.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfiles.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -201526,9 +202633,9 @@ var require_customerProfiles = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfilesProvisionalCopy.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfilesProvisionalCopy.js
 var require_customerProfilesProvisionalCopy = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfilesProvisionalCopy.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/customerProfilesProvisionalCopy.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.CustomerProfilesProvisionalCopyInstance = exports2.CustomerProfilesProvisionalCopyContextImpl = void 0;
@@ -201723,9 +202830,9 @@ var require_customerProfilesProvisionalCopy = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/endUser.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/endUser.js
 var require_endUser2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/endUser.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/endUser.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -202132,9 +203239,9 @@ var require_endUser2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/endUserType.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/endUserType.js
 var require_endUserType2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/endUserType.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/endUserType.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -202373,9 +203480,9 @@ var require_endUserType2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/policies.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/policies.js
 var require_policies = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/policies.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/policies.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -202612,9 +203719,9 @@ var require_policies = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/supportingDocument.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/supportingDocument.js
 var require_supportingDocument2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/supportingDocument.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/supportingDocument.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -203025,9 +204132,9 @@ var require_supportingDocument2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/supportingDocumentType.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/supportingDocumentType.js
 var require_supportingDocumentType2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/supportingDocumentType.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/supportingDocumentType.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -203266,9 +204373,9 @@ var require_supportingDocumentType2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProducts/trustProductsChannelEndpointAssignment.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProducts/trustProductsChannelEndpointAssignment.js
 var require_trustProductsChannelEndpointAssignment = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProducts/trustProductsChannelEndpointAssignment.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProducts/trustProductsChannelEndpointAssignment.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -203630,9 +204737,9 @@ var require_trustProductsChannelEndpointAssignment = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProducts/trustProductsEntityAssignments.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProducts/trustProductsEntityAssignments.js
 var require_trustProductsEntityAssignments = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProducts/trustProductsEntityAssignments.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProducts/trustProductsEntityAssignments.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -203972,9 +205079,9 @@ var require_trustProductsEntityAssignments = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProducts/trustProductsEvaluations.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProducts/trustProductsEvaluations.js
 var require_trustProductsEvaluations = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProducts/trustProductsEvaluations.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProducts/trustProductsEvaluations.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -204272,9 +205379,9 @@ var require_trustProductsEvaluations = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProducts.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProducts.js
 var require_trustProducts = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProducts.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProducts.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -204752,9 +205859,9 @@ var require_trustProducts = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProductsProvisionalCopy.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProductsProvisionalCopy.js
 var require_trustProductsProvisionalCopy = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProductsProvisionalCopy.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/v1/trustProductsProvisionalCopy.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.TrustProductsProvisionalCopyInstance = exports2.TrustProductsProvisionalCopyContextImpl = void 0;
@@ -204949,9 +206056,9 @@ var require_trustProductsProvisionalCopy = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/V1.js
 var require_V130 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/trusthub/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -205066,9 +206173,9 @@ var require_V130 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/TrusthubBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/TrusthubBase.js
 var require_TrusthubBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/TrusthubBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/TrusthubBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -205093,9 +206200,9 @@ var require_TrusthubBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Trusthub.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Trusthub.js
 var require_Trusthub = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Trusthub.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Trusthub.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -205156,9 +206263,9 @@ var require_Trusthub = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/form.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/form.js
 var require_form = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/form.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/form.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.FormInstance = exports2.FormContextImpl = void 0;
@@ -205288,9 +206395,9 @@ var require_form = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/safelist.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/safelist.js
 var require_safelist2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/safelist.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/safelist.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.SafelistInstance = exports2.SafelistContextImpl = void 0;
@@ -205507,9 +206614,9 @@ var require_safelist2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/accessToken.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/accessToken.js
 var require_accessToken = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/accessToken.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/accessToken.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.AccessTokenInstance = exports2.AccessTokenContextImpl = void 0;
@@ -205720,9 +206827,214 @@ var require_accessToken = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/approveChallenge.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/aitProtection.js
+var require_aitProtection = __commonJS({
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/aitProtection.js"(exports2) {
+    "use strict";
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.AitProtectionInstance = exports2.AitProtectionContextImpl = void 0;
+    exports2.AitProtectionListInstance = AitProtectionListInstance;
+    var util_1 = require("util");
+    var deserialize = require_deserialize();
+    var serialize = require_serialize();
+    var utility_1 = require_utility();
+    var AitProtectionContextImpl = class {
+      constructor(_version, serviceSid, channel) {
+        this._version = _version;
+        if (!(0, utility_1.isValidPathParam)(serviceSid)) {
+          throw new Error("Parameter 'serviceSid' is not valid.");
+        }
+        if (!(0, utility_1.isValidPathParam)(channel)) {
+          throw new Error("Parameter 'channel' is not valid.");
+        }
+        this._solution = { serviceSid, channel };
+        this._uri = `/Services/${serviceSid}/AitProtection/${channel}`;
+      }
+      fetch(callback) {
+        const headers = {};
+        headers["Accept"] = "application/json";
+        const instance = this;
+        let operationVersion = instance._version, operationPromise = operationVersion.fetch({
+          uri: instance._uri,
+          method: "get",
+          headers
+        });
+        operationPromise = operationPromise.then((payload) => new AitProtectionInstance(operationVersion, payload, instance._solution.serviceSid, instance._solution.channel));
+        operationPromise = instance._version.setPromiseCallback(operationPromise, callback);
+        return operationPromise;
+      }
+      fetchWithHttpInfo(callback) {
+        const headers = {};
+        headers["Accept"] = "application/json";
+        const instance = this;
+        let operationVersion = instance._version;
+        let operationPromise = operationVersion.fetchWithResponseInfo({
+          uri: instance._uri,
+          method: "get",
+          headers
+        }).then((response) => ({
+          ...response,
+          body: new AitProtectionInstance(operationVersion, response.body, instance._solution.serviceSid, instance._solution.channel)
+        }));
+        operationPromise = instance._version.setPromiseCallback(operationPromise, callback);
+        return operationPromise;
+      }
+      update(params, callback) {
+        if (params === null || params === void 0) {
+          throw new Error('Required parameter "params" missing.');
+        }
+        if (params["enabled"] === null || params["enabled"] === void 0) {
+          throw new Error(`Required parameter "params['enabled']" missing.`);
+        }
+        if (params["mode"] === null || params["mode"] === void 0) {
+          throw new Error(`Required parameter "params['mode']" missing.`);
+        }
+        let data = {};
+        data["Enabled"] = serialize.bool(params["enabled"]);
+        data["Mode"] = params["mode"];
+        const headers = {};
+        headers["Content-Type"] = "application/x-www-form-urlencoded";
+        headers["Accept"] = "application/json";
+        const instance = this;
+        let operationVersion = instance._version, operationPromise = operationVersion.update({
+          uri: instance._uri,
+          method: "put",
+          data,
+          headers
+        });
+        operationPromise = operationPromise.then((payload) => new AitProtectionInstance(operationVersion, payload, instance._solution.serviceSid, instance._solution.channel));
+        operationPromise = instance._version.setPromiseCallback(operationPromise, callback);
+        return operationPromise;
+      }
+      updateWithHttpInfo(params, callback) {
+        if (params === null || params === void 0) {
+          throw new Error('Required parameter "params" missing.');
+        }
+        if (params["enabled"] === null || params["enabled"] === void 0) {
+          throw new Error(`Required parameter "params['enabled']" missing.`);
+        }
+        if (params["mode"] === null || params["mode"] === void 0) {
+          throw new Error(`Required parameter "params['mode']" missing.`);
+        }
+        let data = {};
+        data["Enabled"] = serialize.bool(params["enabled"]);
+        data["Mode"] = params["mode"];
+        const headers = {};
+        headers["Content-Type"] = "application/x-www-form-urlencoded";
+        headers["Accept"] = "application/json";
+        const instance = this;
+        let operationVersion = instance._version;
+        let operationPromise = operationVersion.updateWithResponseInfo({
+          uri: instance._uri,
+          method: "put",
+          data,
+          headers
+        }).then((response) => ({
+          ...response,
+          body: new AitProtectionInstance(operationVersion, response.body, instance._solution.serviceSid, instance._solution.channel)
+        }));
+        operationPromise = instance._version.setPromiseCallback(operationPromise, callback);
+        return operationPromise;
+      }
+      /**
+       * Provide a user-friendly representation
+       *
+       * @returns Object
+       */
+      toJSON() {
+        return this._solution;
+      }
+      [util_1.inspect.custom](_depth, options) {
+        return (0, util_1.inspect)(this.toJSON(), options);
+      }
+    };
+    exports2.AitProtectionContextImpl = AitProtectionContextImpl;
+    var AitProtectionInstance = class {
+      constructor(_version, payload, serviceSid, channel) {
+        this._version = _version;
+        this.accountSid = payload.account_sid;
+        this.serviceSid = payload.service_sid;
+        this.channel = payload.channel;
+        this.enabled = payload.enabled;
+        this.mode = payload.mode;
+        this.url = payload.url;
+        this._solution = { serviceSid, channel: channel || this.channel };
+      }
+      get _proxy() {
+        this._context = this._context || new AitProtectionContextImpl(this._version, this._solution.serviceSid, this._solution.channel);
+        return this._context;
+      }
+      /**
+       * Fetch a AitProtectionInstance
+       *
+       * @param callback - Callback to handle processed record
+       *
+       * @returns Resolves to processed AitProtectionInstance
+       */
+      fetch(callback) {
+        return this._proxy.fetch(callback);
+      }
+      /**
+       * Fetch a AitProtectionInstance and return HTTP info
+       *
+       * @param callback - Callback to handle processed record
+       *
+       * @returns Resolves to processed AitProtectionInstance with HTTP metadata
+       */
+      fetchWithHttpInfo(callback) {
+        return this._proxy.fetchWithHttpInfo(callback);
+      }
+      update(params, callback) {
+        return this._proxy.update(params, callback);
+      }
+      updateWithHttpInfo(params, callback) {
+        return this._proxy.updateWithHttpInfo(params, callback);
+      }
+      /**
+       * Provide a user-friendly representation
+       *
+       * @returns Object
+       */
+      toJSON() {
+        return {
+          accountSid: this.accountSid,
+          serviceSid: this.serviceSid,
+          channel: this.channel,
+          enabled: this.enabled,
+          mode: this.mode,
+          url: this.url
+        };
+      }
+      [util_1.inspect.custom](_depth, options) {
+        return (0, util_1.inspect)(this.toJSON(), options);
+      }
+    };
+    exports2.AitProtectionInstance = AitProtectionInstance;
+    function AitProtectionListInstance(version, serviceSid) {
+      if (!(0, utility_1.isValidPathParam)(serviceSid)) {
+        throw new Error("Parameter 'serviceSid' is not valid.");
+      }
+      const instance = ((channel) => instance.get(channel));
+      instance.get = function get(channel) {
+        return new AitProtectionContextImpl(version, serviceSid, channel);
+      };
+      instance._version = version;
+      instance._solution = { serviceSid };
+      instance._uri = ``;
+      instance.toJSON = function toJSON() {
+        return instance._solution;
+      };
+      instance[util_1.inspect.custom] = function inspectImpl(_depth, options) {
+        return (0, util_1.inspect)(instance.toJSON(), options);
+      };
+      return instance;
+    }
+  }
+});
+
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/approveChallenge.js
 var require_approveChallenge = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/approveChallenge.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/approveChallenge.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ApproveChallengeInstance = exports2.ApprovePasskeysChallengeRequestResponse = exports2.ApprovePasskeysChallengeRequest = void 0;
@@ -205870,9 +207182,9 @@ var require_approveChallenge = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity/challenge/notification.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity/challenge/notification.js
 var require_notification5 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity/challenge/notification.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity/challenge/notification.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.NotificationInstance = void 0;
@@ -205991,9 +207303,9 @@ var require_notification5 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity/challenge.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity/challenge.js
 var require_challenge = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity/challenge.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity/challenge.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -206421,9 +207733,9 @@ var require_challenge = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity/factor.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity/factor.js
 var require_factor = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity/factor.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity/factor.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -206821,9 +208133,9 @@ var require_factor = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity/newFactor.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity/newFactor.js
 var require_newFactor = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity/newFactor.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity/newFactor.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.NewFactorInstance = void 0;
@@ -207005,9 +208317,9 @@ var require_newFactor = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity.js
 var require_entity = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/entity.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -207380,9 +208692,9 @@ var require_entity = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/messagingConfiguration.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/messagingConfiguration.js
 var require_messagingConfiguration = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/messagingConfiguration.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/messagingConfiguration.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -207783,9 +209095,9 @@ var require_messagingConfiguration = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/newChallenge.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/newChallenge.js
 var require_newChallenge = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/newChallenge.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/newChallenge.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.NewChallengeInstance = exports2.NewChallengeContextImpl = exports2.CreatePasskeysChallengeRequest = void 0;
@@ -207965,9 +209277,9 @@ var require_newChallenge = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/newFactor.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/newFactor.js
 var require_newFactor2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/newFactor.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/newFactor.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.NewFactorInstance = exports2.CreateNewPasskeysFactorRequestConfigRelyingParty = exports2.CreateNewPasskeysFactorRequestConfig = exports2.CreateNewPasskeysFactorRequest = void 0;
@@ -208113,9 +209425,9 @@ var require_newFactor2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/newVerifyFactor.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/newVerifyFactor.js
 var require_newVerifyFactor = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/newVerifyFactor.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/newVerifyFactor.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.NewVerifyFactorInstance = exports2.VerifyPasskeysFactorRequestResponse = exports2.VerifyPasskeysFactorRequest = void 0;
@@ -208250,9 +209562,9 @@ var require_newVerifyFactor = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/rateLimit/bucket.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/rateLimit/bucket.js
 var require_bucket2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/rateLimit/bucket.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/rateLimit/bucket.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -208669,9 +209981,9 @@ var require_bucket2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/rateLimit.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/rateLimit.js
 var require_rateLimit2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/rateLimit.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/rateLimit.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -209085,9 +210397,9 @@ var require_rateLimit2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/verification.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/verification.js
 var require_verification = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/verification.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/verification.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.VerificationInstance = exports2.VerificationContextImpl = void 0;
@@ -209429,9 +210741,9 @@ var require_verification = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/verificationCheck.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/verificationCheck.js
 var require_verificationCheck = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/verificationCheck.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/verificationCheck.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.VerificationCheckInstance = void 0;
@@ -209570,9 +210882,9 @@ var require_verificationCheck = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/webhook.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/webhook.js
 var require_webhook8 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/webhook.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service/webhook.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -210017,15 +211329,15 @@ var require_webhook8 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service.js
 var require_service12 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/service.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
     };
     Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.ServicePage = exports2.ServiceInstance = exports2.ServiceContextImpl = void 0;
+    exports2.ServicePage = exports2.ServiceInstance = exports2.ServiceContextImpl = exports2.VerifyV2ServiceEmail = void 0;
     exports2.ServiceListInstance = ServiceListInstance;
     var util_1 = require("util");
     var Page_1 = __importDefault(require_Page());
@@ -210033,6 +211345,7 @@ var require_service12 = __commonJS({
     var serialize = require_serialize();
     var utility_1 = require_utility();
     var accessToken_1 = require_accessToken();
+    var aitProtection_1 = require_aitProtection();
     var approveChallenge_1 = require_approveChallenge();
     var entity_1 = require_entity();
     var messagingConfiguration_1 = require_messagingConfiguration();
@@ -210043,6 +211356,14 @@ var require_service12 = __commonJS({
     var verification_1 = require_verification();
     var verificationCheck_1 = require_verificationCheck();
     var webhook_1 = require_webhook8();
+    var VerifyV2ServiceEmail = class {
+      constructor(payload) {
+        this.from = payload["from"];
+        this.fromName = payload["from_name"];
+        this.templateId = payload["template_id"];
+      }
+    };
+    exports2.VerifyV2ServiceEmail = VerifyV2ServiceEmail;
     var ServiceContextImpl = class {
       constructor(_version, sid) {
         this._version = _version;
@@ -210055,6 +211376,10 @@ var require_service12 = __commonJS({
       get accessTokens() {
         this._accessTokens = this._accessTokens || (0, accessToken_1.AccessTokenListInstance)(this._version, this._solution.sid);
         return this._accessTokens;
+      }
+      get aitProtection() {
+        this._aitProtection = this._aitProtection || (0, aitProtection_1.AitProtectionListInstance)(this._version, this._solution.sid);
+        return this._aitProtection;
       }
       get approveChallenge() {
         this._approveChallenge = this._approveChallenge || (0, approveChallenge_1.ApproveChallengeListInstance)(this._version, this._solution.sid);
@@ -210205,6 +211530,12 @@ var require_service12 = __commonJS({
           data["Passkeys.DiscoverableCredentials"] = params["passkeys.discoverableCredentials"];
         if (params["passkeys.userVerification"] !== void 0)
           data["Passkeys.UserVerification"] = params["passkeys.userVerification"];
+        if (params["email.from"] !== void 0)
+          data["Email.From"] = params["email.from"];
+        if (params["email.fromName"] !== void 0)
+          data["Email.FromName"] = params["email.fromName"];
+        if (params["email.templateId"] !== void 0)
+          data["Email.TemplateId"] = params["email.templateId"];
         if (params["verifyEventSubscriptionEnabled"] !== void 0)
           data["VerifyEventSubscriptionEnabled"] = serialize.bool(params["verifyEventSubscriptionEnabled"]);
         const headers = {};
@@ -210279,6 +211610,12 @@ var require_service12 = __commonJS({
           data["Passkeys.DiscoverableCredentials"] = params["passkeys.discoverableCredentials"];
         if (params["passkeys.userVerification"] !== void 0)
           data["Passkeys.UserVerification"] = params["passkeys.userVerification"];
+        if (params["email.from"] !== void 0)
+          data["Email.From"] = params["email.from"];
+        if (params["email.fromName"] !== void 0)
+          data["Email.FromName"] = params["email.fromName"];
+        if (params["email.templateId"] !== void 0)
+          data["Email.TemplateId"] = params["email.templateId"];
         if (params["verifyEventSubscriptionEnabled"] !== void 0)
           data["VerifyEventSubscriptionEnabled"] = serialize.bool(params["verifyEventSubscriptionEnabled"]);
         const headers = {};
@@ -210330,6 +211667,7 @@ var require_service12 = __commonJS({
         this.defaultTemplateSid = payload.default_template_sid;
         this.whatsapp = payload.whatsapp;
         this.passkeys = payload.passkeys;
+        this.email = payload.email !== null && payload.email !== void 0 ? new VerifyV2ServiceEmail(payload.email) : null;
         this.verifyEventSubscriptionEnabled = payload.verify_event_subscription_enabled;
         this.dateCreated = deserialize.iso8601DateTime(payload.date_created);
         this.dateUpdated = deserialize.iso8601DateTime(payload.date_updated);
@@ -210392,6 +211730,12 @@ var require_service12 = __commonJS({
        */
       accessTokens() {
         return this._proxy.accessTokens;
+      }
+      /**
+       * Access the aitProtection.
+       */
+      aitProtection() {
+        return this._proxy.aitProtection;
       }
       /**
        * Access the approveChallenge.
@@ -210476,6 +211820,7 @@ var require_service12 = __commonJS({
           defaultTemplateSid: this.defaultTemplateSid,
           whatsapp: this.whatsapp,
           passkeys: this.passkeys,
+          email: this.email,
           verifyEventSubscriptionEnabled: this.verifyEventSubscriptionEnabled,
           dateCreated: this.dateCreated,
           dateUpdated: this.dateUpdated,
@@ -210553,6 +211898,12 @@ var require_service12 = __commonJS({
           data["Passkeys.DiscoverableCredentials"] = params["passkeys.discoverableCredentials"];
         if (params["passkeys.userVerification"] !== void 0)
           data["Passkeys.UserVerification"] = params["passkeys.userVerification"];
+        if (params["email.from"] !== void 0)
+          data["Email.From"] = params["email.from"];
+        if (params["email.fromName"] !== void 0)
+          data["Email.FromName"] = params["email.fromName"];
+        if (params["email.templateId"] !== void 0)
+          data["Email.TemplateId"] = params["email.templateId"];
         if (params["verifyEventSubscriptionEnabled"] !== void 0)
           data["VerifyEventSubscriptionEnabled"] = serialize.bool(params["verifyEventSubscriptionEnabled"]);
         const headers = {};
@@ -210625,6 +211976,12 @@ var require_service12 = __commonJS({
           data["Passkeys.DiscoverableCredentials"] = params["passkeys.discoverableCredentials"];
         if (params["passkeys.userVerification"] !== void 0)
           data["Passkeys.UserVerification"] = params["passkeys.userVerification"];
+        if (params["email.from"] !== void 0)
+          data["Email.From"] = params["email.from"];
+        if (params["email.fromName"] !== void 0)
+          data["Email.FromName"] = params["email.fromName"];
+        if (params["email.templateId"] !== void 0)
+          data["Email.TemplateId"] = params["email.templateId"];
         if (params["verifyEventSubscriptionEnabled"] !== void 0)
           data["VerifyEventSubscriptionEnabled"] = serialize.bool(params["verifyEventSubscriptionEnabled"]);
         const headers = {};
@@ -210757,9 +212114,9 @@ var require_service12 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/template.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/template.js
 var require_template = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/template.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/template.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -210922,9 +212279,9 @@ var require_template = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/verificationAttempt.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/verificationAttempt.js
 var require_verificationAttempt = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/verificationAttempt.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/verificationAttempt.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -211207,9 +212564,9 @@ var require_verificationAttempt = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/verificationAttemptsSummary.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/verificationAttemptsSummary.js
 var require_verificationAttemptsSummary = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/verificationAttemptsSummary.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/v2/verificationAttemptsSummary.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.VerificationAttemptsSummaryInstance = exports2.VerificationAttemptsSummaryContextImpl = void 0;
@@ -211363,9 +212720,9 @@ var require_verificationAttemptsSummary = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/V2.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/V2.js
 var require_V216 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/verify/V2.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/verify/V2.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -211422,9 +212779,9 @@ var require_V216 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/VerifyBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/VerifyBase.js
 var require_VerifyBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/VerifyBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/VerifyBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -211449,9 +212806,9 @@ var require_VerifyBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Verify.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Verify.js
 var require_Verify = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Verify.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Verify.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -211498,9 +212855,9 @@ var require_Verify = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/composition.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/composition.js
 var require_composition = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/composition.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/composition.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -211908,9 +213265,9 @@ var require_composition = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/compositionHook.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/compositionHook.js
 var require_compositionHook = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/compositionHook.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/compositionHook.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -212401,9 +213758,9 @@ var require_compositionHook = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/compositionSettings.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/compositionSettings.js
 var require_compositionSettings = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/compositionSettings.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/compositionSettings.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.CompositionSettingsInstance = exports2.CompositionSettingsContextImpl = void 0;
@@ -212612,9 +213969,9 @@ var require_compositionSettings = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/recording.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/recording.js
 var require_recording5 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/recording.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/recording.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -212945,9 +214302,9 @@ var require_recording5 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/recordingSettings.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/recordingSettings.js
 var require_recordingSettings = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/recordingSettings.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/recordingSettings.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.RecordingSettingsInstance = exports2.RecordingSettingsContextImpl = void 0;
@@ -213156,9 +214513,9 @@ var require_recordingSettings = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant/anonymize.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant/anonymize.js
 var require_anonymize = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant/anonymize.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant/anonymize.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.AnonymizeInstance = exports2.AnonymizeContextImpl = void 0;
@@ -213311,9 +214668,9 @@ var require_anonymize = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant/publishedTrack.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant/publishedTrack.js
 var require_publishedTrack = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant/publishedTrack.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant/publishedTrack.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -213572,9 +214929,9 @@ var require_publishedTrack = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant/subscribeRules.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant/subscribeRules.js
 var require_subscribeRules = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant/subscribeRules.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant/subscribeRules.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.SubscribeRulesInstance = exports2.VideoV1RoomRoomParticipantRoomParticipantSubscribeRuleRules = void 0;
@@ -213720,9 +215077,9 @@ var require_subscribeRules = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant/subscribedTrack.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant/subscribedTrack.js
 var require_subscribedTrack = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant/subscribedTrack.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant/subscribedTrack.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -213983,9 +215340,9 @@ var require_subscribedTrack = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant.js
 var require_participant7 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/participant.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -214361,9 +215718,9 @@ var require_participant7 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/recordingRules.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/recordingRules.js
 var require_recordingRules = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/recordingRules.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/recordingRules.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.RecordingRulesInstance = exports2.VideoV1RoomRoomRecordingRuleRules = void 0;
@@ -214503,9 +215860,9 @@ var require_recordingRules = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/roomRecording.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/roomRecording.js
 var require_roomRecording = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/roomRecording.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/roomRecording.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -214832,9 +216189,9 @@ var require_roomRecording = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/transcriptions.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/transcriptions.js
 var require_transcriptions = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/transcriptions.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room/transcriptions.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -215203,9 +216560,9 @@ var require_transcriptions = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room.js
 var require_room2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/v1/room.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -215710,9 +217067,9 @@ var require_room2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/V1.js
 var require_V131 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/video/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/video/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -215769,9 +217126,9 @@ var require_V131 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/VideoBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/VideoBase.js
 var require_VideoBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/VideoBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/VideoBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -215796,9 +217153,9 @@ var require_VideoBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Video.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Video.js
 var require_Video = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Video.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Video.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -215852,9 +217209,9 @@ var require_Video = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/archivedCall.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/archivedCall.js
 var require_archivedCall = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/archivedCall.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/archivedCall.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ArchivedCallContextImpl = void 0;
@@ -215929,9 +217286,9 @@ var require_archivedCall = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/byocTrunk.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/byocTrunk.js
 var require_byocTrunk = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/byocTrunk.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/byocTrunk.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -216410,9 +217767,9 @@ var require_byocTrunk = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/connectionPolicy/connectionPolicyTarget.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/connectionPolicy/connectionPolicyTarget.js
 var require_connectionPolicyTarget = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/connectionPolicy/connectionPolicyTarget.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/connectionPolicy/connectionPolicyTarget.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -216847,9 +218204,9 @@ var require_connectionPolicyTarget = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/connectionPolicy.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/connectionPolicy.js
 var require_connectionPolicy = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/connectionPolicy.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/connectionPolicy.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -217251,9 +218608,9 @@ var require_connectionPolicy = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions/bulkCountryUpdate.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions/bulkCountryUpdate.js
 var require_bulkCountryUpdate = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions/bulkCountryUpdate.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions/bulkCountryUpdate.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.BulkCountryUpdateInstance = void 0;
@@ -217346,9 +218703,9 @@ var require_bulkCountryUpdate = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions/country/highriskSpecialPrefix.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions/country/highriskSpecialPrefix.js
 var require_highriskSpecialPrefix = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions/country/highriskSpecialPrefix.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions/country/highriskSpecialPrefix.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -217503,9 +218860,9 @@ var require_highriskSpecialPrefix = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions/country.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions/country.js
 var require_country6 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions/country.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions/country.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -217787,9 +219144,9 @@ var require_country6 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions/settings.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions/settings.js
 var require_settings = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions/settings.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions/settings.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.SettingsInstance = exports2.SettingsContextImpl = void 0;
@@ -217968,9 +219325,9 @@ var require_settings = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions.js
 var require_dialingPermissions = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/dialingPermissions.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.DialingPermissionsListInstance = DialingPermissionsListInstance;
@@ -218020,9 +219377,9 @@ var require_dialingPermissions = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/ipRecord.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/ipRecord.js
 var require_ipRecord = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/ipRecord.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/ipRecord.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -218421,9 +219778,9 @@ var require_ipRecord = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/sourceIpMapping.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/sourceIpMapping.js
 var require_sourceIpMapping = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/sourceIpMapping.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v1/sourceIpMapping.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -218816,9 +220173,9 @@ var require_sourceIpMapping = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/V1.js
 var require_V132 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -218875,9 +220232,9 @@ var require_V132 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/accountDefaultConfiguration.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/accountDefaultConfiguration.js
 var require_accountDefaultConfiguration = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/accountDefaultConfiguration.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/accountDefaultConfiguration.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.AccountDefaultConfigurationInstance = exports2.AccountDefaultConfigurationContextImpl = exports2.VoiceV2AccountDefaultConfigurationRequest = void 0;
@@ -219184,9 +220541,9 @@ var require_accountDefaultConfiguration = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/configuration/default.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/configuration/default.js
 var require_default = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/configuration/default.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/configuration/default.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.DefaultInstance = exports2.DefaultConfigurationRequest = void 0;
@@ -219337,9 +220694,9 @@ var require_default = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/configuration.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/configuration.js
 var require_configuration6 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/configuration.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/configuration.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.ConfigurationInstance = exports2.ConfigurationContextImpl = exports2.VoiceV2ConfigurationRequest = void 0;
@@ -219504,12 +220861,12 @@ var require_configuration6 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/recording.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/recording.js
 var require_recording6 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/recording.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/recording.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.RecordingInstance = exports2.RecordingContextImpl = exports2.VoiceV2ConfigurationRecordingStatusCallback = exports2.VoiceV2ConfigurationRecordingRequest = exports2.VoiceV2ConfigurationRecordingFeature = exports2.VoiceV2ConfigurationRecordingConfiguration = exports2.VoiceV2ConfigurationRecordingCompositionPolicy = void 0;
+    exports2.RecordingInstance = exports2.RecordingContextImpl = exports2.VoiceV2ConfigurationRecordingStatusCallback = exports2.VoiceV2ConfigurationRecordingRequest = exports2.VoiceV2ConfigurationRecordingMediaTransformation = exports2.VoiceV2ConfigurationRecordingFeature = exports2.VoiceV2ConfigurationRecordingConfiguration = exports2.VoiceV2ConfigurationRecordingCompositionPolicy = void 0;
     exports2.RecordingListInstance = RecordingListInstance;
     var util_1 = require("util");
     var deserialize = require_deserialize();
@@ -219530,6 +220887,7 @@ var require_recording6 = __commonJS({
         this.callRecordingStatusCallback = payload["callRecordingStatusCallback"];
         this.conferenceRecordingStatusCallback = payload["conferenceRecordingStatusCallback"];
         this.features = payload["features"];
+        this.mediaTransformations = payload["mediaTransformations"];
       }
     };
     exports2.VoiceV2ConfigurationRecordingConfiguration = VoiceV2ConfigurationRecordingConfiguration;
@@ -219541,6 +220899,14 @@ var require_recording6 = __commonJS({
       }
     };
     exports2.VoiceV2ConfigurationRecordingFeature = VoiceV2ConfigurationRecordingFeature;
+    var VoiceV2ConfigurationRecordingMediaTransformation = class {
+      constructor(payload) {
+        this.type = payload["type"];
+        this.mediaTransformationId = payload["mediaTransformationId"];
+        this.description = payload["description"];
+      }
+    };
+    exports2.VoiceV2ConfigurationRecordingMediaTransformation = VoiceV2ConfigurationRecordingMediaTransformation;
     var VoiceV2ConfigurationRecordingRequest = class {
       constructor(payload) {
         this.uniqueName = payload["unique_name"];
@@ -219844,12 +221210,12 @@ var require_recording6 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/recordingAccountDefaultConfiguration.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/recordingAccountDefaultConfiguration.js
 var require_recordingAccountDefaultConfiguration = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/recordingAccountDefaultConfiguration.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/recordingAccountDefaultConfiguration.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.RecordingAccountDefaultConfigurationInstance = exports2.RecordingAccountDefaultConfigurationContextImpl = exports2.VoiceV2ConfigurationRecordingStatusCallback = exports2.VoiceV2ConfigurationRecordingFeature = exports2.VoiceV2ConfigurationRecordingConfiguration = exports2.VoiceV2ConfigurationRecordingCompositionPolicy = exports2.VoiceV2AccountDefaultConfigurationRecordingRequest = void 0;
+    exports2.RecordingAccountDefaultConfigurationInstance = exports2.RecordingAccountDefaultConfigurationContextImpl = exports2.VoiceV2ConfigurationRecordingStatusCallback = exports2.VoiceV2ConfigurationRecordingMediaTransformation = exports2.VoiceV2ConfigurationRecordingFeature = exports2.VoiceV2ConfigurationRecordingConfiguration = exports2.VoiceV2ConfigurationRecordingCompositionPolicy = exports2.VoiceV2AccountDefaultConfigurationRecordingRequest = void 0;
     exports2.RecordingAccountDefaultConfigurationListInstance = RecordingAccountDefaultConfigurationListInstance;
     var util_1 = require("util");
     var deserialize = require_deserialize();
@@ -219876,6 +221242,7 @@ var require_recordingAccountDefaultConfiguration = __commonJS({
         this.callRecordingStatusCallback = payload["callRecordingStatusCallback"];
         this.conferenceRecordingStatusCallback = payload["conferenceRecordingStatusCallback"];
         this.features = payload["features"];
+        this.mediaTransformations = payload["mediaTransformations"];
       }
     };
     exports2.VoiceV2ConfigurationRecordingConfiguration = VoiceV2ConfigurationRecordingConfiguration;
@@ -219887,6 +221254,14 @@ var require_recordingAccountDefaultConfiguration = __commonJS({
       }
     };
     exports2.VoiceV2ConfigurationRecordingFeature = VoiceV2ConfigurationRecordingFeature;
+    var VoiceV2ConfigurationRecordingMediaTransformation = class {
+      constructor(payload) {
+        this.type = payload["type"];
+        this.mediaTransformationId = payload["mediaTransformationId"];
+        this.description = payload["description"];
+      }
+    };
+    exports2.VoiceV2ConfigurationRecordingMediaTransformation = VoiceV2ConfigurationRecordingMediaTransformation;
     var VoiceV2ConfigurationRecordingStatusCallback = class {
       constructor(payload) {
         this.url = payload["url"];
@@ -220183,9 +221558,9 @@ var require_recordingAccountDefaultConfiguration = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/transcription.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/transcription.js
 var require_transcription4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/transcription.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/transcription.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.TranscriptionInstance = exports2.TranscriptionContextImpl = exports2.VoiceV2ConfigurationTranscriptionStatusCallback = exports2.VoiceV2ConfigurationTranscriptionRequest = exports2.VoiceV2ConfigurationTranscriptionParticipantDefault = exports2.VoiceV2ConfigurationTranscriptionConfiguration = void 0;
@@ -220515,9 +221890,9 @@ var require_transcription4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/type.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/type.js
 var require_type2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/type.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v2/type.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.TypeInstance = exports2.TypeContextImpl = exports2.VoiceV2ConfigurationRequest = void 0;
@@ -220773,9 +222148,9 @@ var require_type2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/V2.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/V2.js
 var require_V217 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/V2.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/V2.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -220832,9 +222207,9 @@ var require_V217 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v3/transcription.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v3/transcription.js
 var require_transcription5 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/v3/transcription.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/v3/transcription.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -221229,9 +222604,9 @@ var require_transcription5 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/V3.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/V3.js
 var require_V36 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/voice/V3.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/voice/V3.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -221258,9 +222633,9 @@ var require_V36 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/VoiceBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/VoiceBase.js
 var require_VoiceBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/VoiceBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/VoiceBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -221295,9 +222670,9 @@ var require_VoiceBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Voice.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Voice.js
 var require_Voice = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Voice.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Voice.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -221351,9 +222726,9 @@ var require_Voice = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/authProfile.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/authProfile.js
 var require_authProfile = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/authProfile.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/authProfile.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -221768,9 +223143,9 @@ var require_authProfile = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/edgeZone.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/edgeZone.js
 var require_edgeZone = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/edgeZone.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/edgeZone.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -221934,9 +223309,9 @@ var require_edgeZone = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/operation.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/operation.js
 var require_operation4 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/operation.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/operation.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -222197,9 +223572,9 @@ var require_operation4 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/rule.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/rule.js
 var require_rule = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/rule.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/rule.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -222671,9 +224046,9 @@ var require_rule = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/setting.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/setting.js
 var require_setting2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/setting.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/setting.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -223166,9 +224541,9 @@ var require_setting2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/sharedKey.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/sharedKey.js
 var require_sharedKey = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/sharedKey.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/sharedKey.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -223558,9 +224933,9 @@ var require_sharedKey = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/test.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/test.js
 var require_test = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/test.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/v1/test.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.TestInstance = exports2.TestRequest = exports2.TestDeliveryResultTiming = exports2.TestDeliveryResultResponse = exports2.TestDeliveryResult = void 0;
@@ -223684,9 +225059,9 @@ var require_test = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/V1.js
 var require_V133 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/webhooks/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -223749,9 +225124,9 @@ var require_V133 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/WebhooksBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/WebhooksBase.js
 var require_WebhooksBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/WebhooksBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/WebhooksBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -223776,9 +225151,9 @@ var require_WebhooksBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Webhooks.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Webhooks.js
 var require_Webhooks = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Webhooks.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Webhooks.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -223790,9 +225165,9 @@ var require_Webhooks = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/command.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/command.js
 var require_command2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/command.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/command.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -224174,9 +225549,9 @@ var require_command2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/ratePlan.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/ratePlan.js
 var require_ratePlan2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/ratePlan.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/ratePlan.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -224633,9 +226008,9 @@ var require_ratePlan2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/sim/dataSession.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/sim/dataSession.js
 var require_dataSession = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/sim/dataSession.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/sim/dataSession.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -224820,9 +226195,9 @@ var require_dataSession = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/sim/usageRecord.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/sim/usageRecord.js
 var require_usageRecord2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/sim/usageRecord.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/sim/usageRecord.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -224997,9 +226372,9 @@ var require_usageRecord2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/sim.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/sim.js
 var require_sim3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/sim.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/sim.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -225485,9 +226860,9 @@ var require_sim3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/usageRecord.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/usageRecord.js
 var require_usageRecord3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/usageRecord.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/wireless/v1/usageRecord.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -225656,9 +227031,9 @@ var require_usageRecord3 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/wireless/V1.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/wireless/V1.js
 var require_V134 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/wireless/V1.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/wireless/V1.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -225703,9 +227078,9 @@ var require_V134 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/WirelessBase.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/WirelessBase.js
 var require_WirelessBase = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/WirelessBase.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/WirelessBase.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -225730,9 +227105,9 @@ var require_WirelessBase = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Wireless.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Wireless.js
 var require_Wireless2 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Wireless.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Wireless.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -225772,9 +227147,9 @@ var require_Wireless2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Twilio.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Twilio.js
 var require_Twilio = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/rest/Twilio.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/rest/Twilio.js"(exports2, module2) {
     "use strict";
     var BaseTwilio_1 = require_BaseTwilio();
     var Twilio2 = class extends BaseTwilio_1.Client {
@@ -226093,9 +227468,9 @@ var require_Twilio = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/webhooks/webhooks.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/webhooks/webhooks.js
 var require_webhooks = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/webhooks/webhooks.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/webhooks/webhooks.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -226327,9 +227702,9 @@ var require_webhooks = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/jwt/AccessToken.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/jwt/AccessToken.js
 var require_AccessToken = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/jwt/AccessToken.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/jwt/AccessToken.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -226588,9 +227963,9 @@ var require_AccessToken = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/jwt/ClientCapability.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/jwt/ClientCapability.js
 var require_ClientCapability = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/jwt/ClientCapability.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/jwt/ClientCapability.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -226707,9 +228082,9 @@ var require_ClientCapability = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/jwt/taskrouter/TaskRouterCapability.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/jwt/taskrouter/TaskRouterCapability.js
 var require_TaskRouterCapability = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/jwt/taskrouter/TaskRouterCapability.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/jwt/taskrouter/TaskRouterCapability.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -226810,9 +228185,9 @@ var require_TaskRouterCapability = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/jwt/taskrouter/util.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/jwt/taskrouter/util.js
 var require_util9 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/jwt/taskrouter/util.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/jwt/taskrouter/util.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.defaultWorkerPolicies = defaultWorkerPolicies;
@@ -231068,9 +232443,9 @@ var require_lib2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/twiml/TwiML.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/twiml/TwiML.js
 var require_TwiML = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/twiml/TwiML.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/twiml/TwiML.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -231145,9 +232520,9 @@ var require_TwiML = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/twiml/VoiceResponse.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/twiml/VoiceResponse.js
 var require_VoiceResponse = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/twiml/VoiceResponse.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/twiml/VoiceResponse.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -232862,9 +234237,9 @@ var require_VoiceResponse = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/twiml/MessagingResponse.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/twiml/MessagingResponse.js
 var require_MessagingResponse = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/twiml/MessagingResponse.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/twiml/MessagingResponse.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -232981,9 +234356,9 @@ var require_MessagingResponse = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/twiml/FaxResponse.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/twiml/FaxResponse.js
 var require_FaxResponse = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/twiml/FaxResponse.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/twiml/FaxResponse.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -233047,9 +234422,9 @@ var require_FaxResponse = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/credential_provider/CredentialProvider.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/credential_provider/CredentialProvider.js
 var require_CredentialProvider = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/credential_provider/CredentialProvider.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/credential_provider/CredentialProvider.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     var CredentialProvider = class {
@@ -233064,9 +234439,9 @@ var require_CredentialProvider = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/auth_strategy/AuthStrategy.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/auth_strategy/AuthStrategy.js
 var require_AuthStrategy = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/auth_strategy/AuthStrategy.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/auth_strategy/AuthStrategy.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     var AuthStrategy = class {
@@ -233081,9 +234456,9 @@ var require_AuthStrategy = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/auth_strategy/NoAuthStrategy.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/auth_strategy/NoAuthStrategy.js
 var require_NoAuthStrategy = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/auth_strategy/NoAuthStrategy.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/auth_strategy/NoAuthStrategy.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -233105,9 +234480,9 @@ var require_NoAuthStrategy = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/credential_provider/NoAuthCredentialProvider.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/credential_provider/NoAuthCredentialProvider.js
 var require_NoAuthCredentialProvider = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/credential_provider/NoAuthCredentialProvider.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/credential_provider/NoAuthCredentialProvider.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -233130,9 +234505,9 @@ var require_NoAuthCredentialProvider = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/http/bearer_token/ApiTokenManager.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/http/bearer_token/ApiTokenManager.js
 var require_ApiTokenManager = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/http/bearer_token/ApiTokenManager.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/http/bearer_token/ApiTokenManager.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -233167,9 +234542,9 @@ Failed to fetch access token: ${error2.message}`);
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/auth_strategy/TokenAuthStrategy.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/auth_strategy/TokenAuthStrategy.js
 var require_TokenAuthStrategy = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/auth_strategy/TokenAuthStrategy.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/auth_strategy/TokenAuthStrategy.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -233224,9 +234599,9 @@ var require_TokenAuthStrategy = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/credential_provider/ClientCredentialProvider.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/credential_provider/ClientCredentialProvider.js
 var require_ClientCredentialProvider = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/credential_provider/ClientCredentialProvider.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/credential_provider/ClientCredentialProvider.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -233280,9 +234655,9 @@ var require_ClientCredentialProvider = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/http/bearer_token/OrgsTokenManager.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/http/bearer_token/OrgsTokenManager.js
 var require_OrgsTokenManager = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/http/bearer_token/OrgsTokenManager.js"(exports2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/http/bearer_token/OrgsTokenManager.js"(exports2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -233317,9 +234692,9 @@ Failed to fetch access token: ${error2.message}`);
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/credential_provider/OrgsCredentialProvider.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/credential_provider/OrgsCredentialProvider.js
 var require_OrgsCredentialProvider = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/credential_provider/OrgsCredentialProvider.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/credential_provider/OrgsCredentialProvider.js"(exports2, module2) {
     "use strict";
     var __importDefault = exports2 && exports2.__importDefault || function(mod) {
       return mod && mod.__esModule ? mod : { "default": mod };
@@ -233373,9 +234748,9 @@ var require_OrgsCredentialProvider = __commonJS({
   }
 });
 
-// node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/index.js
+// node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/index.js
 var require_lib3 = __commonJS({
-  "node_modules/.pnpm/twilio@6.4.0_debug@4.4.3/node_modules/twilio/lib/index.js"(exports2, module2) {
+  "node_modules/.pnpm/twilio@6.4.1_debug@4.4.3/node_modules/twilio/lib/index.js"(exports2, module2) {
     "use strict";
     var __createBinding = exports2 && exports2.__createBinding || (Object.create ? (function(o, m, k, k2) {
       if (k2 === void 0) k2 = k;
@@ -234050,7 +235425,7 @@ mime-types/index.js:
    *)
 
 axios/dist/node/axios.cjs:
-  (*! Axios v1.22.0 Copyright (c) 2026 Matt Zabriskie and contributors *)
+  (*! Axios v1.23.0 Copyright (c) 2026 Matt Zabriskie and contributors *)
 
 safe-buffer/index.js:
   (*! safe-buffer. MIT License. Feross Aboukhadijeh <https://feross.org/opensource> *)
